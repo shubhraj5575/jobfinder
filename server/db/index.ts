@@ -83,6 +83,34 @@ CREATE TABLE IF NOT EXISTS tailored_docs (
   match_score INTEGER,
   created_at TEXT NOT NULL
 );
+
+-- v2: AI match-score cache. One row per job (unique job_id). The cache key is
+-- the (job_id, job_hash, profile_hash) triple: a job re-fetch (description
+-- changes) or a profile edit changes a hash and forces exactly one re-score.
+CREATE TABLE IF NOT EXISTS job_matches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+  match_score INTEGER NOT NULL,
+  archetype TEXT,
+  rationale TEXT,
+  dimensions TEXT,
+  job_hash TEXT NOT NULL,
+  profile_hash TEXT NOT NULL,
+  provider TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS job_matches_job_id_idx ON job_matches (job_id);
+
+-- v3: canonical application answers (visa, notice, expected salary, …) for
+-- quick-copy during apply. Seeded in Phase 2, edited in the Answer Bank UI.
+CREATE TABLE IF NOT EXISTS answer_bank (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL,
+  label TEXT,
+  value TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS answer_bank_key_idx ON answer_bank (key);
 `;
 
 export type DbHandle = ReturnType<typeof drizzle<typeof schema>>;

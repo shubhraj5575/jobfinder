@@ -12,6 +12,7 @@
     "start": "NODE_ENV=production tsx server/index.ts",
     "fetch": "tsx server/scripts/fetch.ts",
     "fetch:jobspy": "tsx server/scripts/fetch-jobspy.ts",
+    "seed:watchlist": "tsx server/scripts/seed-watchlist.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

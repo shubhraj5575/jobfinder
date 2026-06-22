@@ -110,7 +110,59 @@ export const tailoredDocs = sqliteTable("tailored_docs", {
   createdAt: text("created_at").notNull(),
 });
 
+/** One scored dimension of a job↔profile match (0..100 + a short note). */
+export interface MatchDimension {
+  score: number;
+  note: string;
+}
+export interface MatchDimensions {
+  skills?: MatchDimension;
+  seniority?: MatchDimension;
+  domain?: MatchDimension;
+  location?: MatchDimension;
+}
+
+/** v2: cached AI match score for one job. Unique on job_id; (job_id, job_hash,
+ * profile_hash) is the cache key so unchanged (job, profile) never re-scores. */
+export const jobMatches = sqliteTable(
+  "job_matches",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    jobId: integer("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    matchScore: integer("match_score").notNull(),
+    archetype: text("archetype"),
+    rationale: text("rationale"),
+    dimensions: text("dimensions", { mode: "json" }).$type<MatchDimensions>(),
+    jobHash: text("job_hash").notNull(),
+    profileHash: text("profile_hash").notNull(),
+    provider: text("provider"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    jobIdx: uniqueIndex("job_matches_job_id_idx").on(t.jobId),
+  })
+);
+
+/** v3: canonical application answers for quick-copy during apply. Unique key. */
+export const answerBank = sqliteTable(
+  "answer_bank",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    key: text("key").notNull(),
+    label: text("label"),
+    value: text("value"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    keyIdx: uniqueIndex("answer_bank_key_idx").on(t.key),
+  })
+);
+
 export type Job = typeof jobs.$inferSelect;
 export type NewJob = typeof jobs.$inferInsert;
 export type Application = typeof applications.$inferSelect;
 export type SavedSearch = typeof savedSearches.$inferSelect;
+export type JobMatch = typeof jobMatches.$inferSelect;
+export type AnswerBankRow = typeof answerBank.$inferSelect;
