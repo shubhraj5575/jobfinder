@@ -52,25 +52,25 @@ export async function fetchWatchlist(
 }
 
 /** Read the watchlist rows from the shared DB. */
-export function listWatchlist(): WatchlistRow[] {
-  return getDb()
+export async function listWatchlist(): Promise<WatchlistRow[]> {
+  return (await getDb()
     .db.select({
       boardType: watchlistCompanies.boardType,
       slug: watchlistCompanies.slug,
       label: watchlistCompanies.label,
     })
     .from(watchlistCompanies)
-    .all() as WatchlistRow[];
+    .all()) as WatchlistRow[];
 }
 
 /**
  * Watchlist connector — pulls jobs directly from company ATS boards the user is
- * following (Greenhouse / Ashby / Lever). Enabled only when at least one company
- * is watched, so a fresh install with an empty watchlist skips cleanly.
+ * following (Greenhouse / Ashby / Lever). Always enabled (the DB read is async,
+ * so it can't gate synchronously); an empty watchlist just fetches nothing.
  */
 export const watchlist: Connector = {
   name: "watchlist",
   label: "Watchlist (company boards)",
-  enabled: () => listWatchlist().length > 0,
-  fetch: () => fetchWatchlist(listWatchlist()),
+  enabled: () => true,
+  fetch: async () => fetchWatchlist(await listWatchlist()),
 };

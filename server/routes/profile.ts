@@ -7,18 +7,18 @@ import { seedAnswerBank } from "../services/answerBank.ts";
 export const profileRouter = Router();
 
 // GET /api/profile — the saved resume profile (null if none yet).
-profileRouter.get("/profile", (_req, res) => {
+profileRouter.get("/profile", async (_req, res) => {
   const { db } = getDb();
-  res.json(getProfile(db));
+  res.json(await getProfile(db));
 });
 
 // PUT /api/profile — validate + save the profile; also seed the answer bank.
-profileRouter.put("/profile", (req, res) => {
+profileRouter.put("/profile", async (req, res) => {
   const { db } = getDb();
   try {
     const input = req.body?.profile ?? req.body;
-    const saved = saveProfile(db, input);
-    seedAnswerBank(db); // ensure canonical answer keys exist
+    const saved = await saveProfile(db, input);
+    await seedAnswerBank(db); // ensure canonical answer keys exist
     res.json(saved);
   } catch (e) {
     if (e instanceof z.ZodError) {

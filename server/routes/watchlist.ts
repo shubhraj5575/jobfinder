@@ -9,9 +9,9 @@ export const watchlistRouter = Router();
 const BOARD_TYPES = Object.keys(BOARD_FETCHERS) as BoardType[];
 
 // GET /api/watchlist — list followed company boards.
-watchlistRouter.get("/watchlist", (_req, res) => {
+watchlistRouter.get("/watchlist", async (_req, res) => {
   const { db } = getDb();
-  const rows = db.select().from(watchlistCompanies).all();
+  const rows = await db.select().from(watchlistCompanies).all();
   res.json(rows);
 });
 
@@ -31,7 +31,7 @@ watchlistRouter.post("/watchlist", async (req, res) => {
   }
   if (!slug) return res.status(400).json({ error: "slug required" });
 
-  const existing = db
+  const existing = await db
     .select()
     .from(watchlistCompanies)
     .where(and(eq(watchlistCompanies.boardType, boardType), eq(watchlistCompanies.slug, slug)))
@@ -51,7 +51,7 @@ watchlistRouter.post("/watchlist", async (req, res) => {
     });
   }
 
-  const row = db
+  const row = await db
     .insert(watchlistCompanies)
     .values({ boardType, slug, label })
     .returning()
@@ -60,10 +60,10 @@ watchlistRouter.post("/watchlist", async (req, res) => {
 });
 
 // DELETE /api/watchlist/:id
-watchlistRouter.delete("/watchlist/:id", (req, res) => {
+watchlistRouter.delete("/watchlist/:id", async (req, res) => {
   const { db } = getDb();
   const id = Number(req.params.id);
-  const removed = db
+  const removed = await db
     .delete(watchlistCompanies)
     .where(eq(watchlistCompanies.id, id))
     .returning()

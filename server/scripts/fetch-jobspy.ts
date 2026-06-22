@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { getDb } from "../db/index.ts";
+import { initDb } from "../db/index.ts";
 import { refresh } from "../services/refresh.ts";
 import { jobSpyConnectors } from "../connectors/jobspy.ts";
 import type { Connector } from "../connectors/types.ts";
@@ -33,7 +33,7 @@ function jittered(connectors: Connector[]): Connector[] {
 }
 
 async function main() {
-  const { db } = getDb();
+  const { db } = await initDb();
   const enabled = jobSpyConnectors.filter((c) => c.enabled()).map((c) => c.name);
   console.log(
     `[jobspy] ${jobSpyConnectors.length} boards configured; enabled: ${

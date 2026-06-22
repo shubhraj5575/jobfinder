@@ -14,10 +14,10 @@ export const jobsRouter = Router();
 // collapsed into one entry (with a `sources` array) by the search service.
 // Cached match scores are attached read-time via a separate query (no LLM call,
 // preserving the collapse invariant — search itself is untouched).
-jobsRouter.get("/search", (req, res) => {
+jobsRouter.get("/search", async (req, res) => {
   const { db } = getDb();
-  const result = searchJobs(db, req.query as Record<string, unknown>);
-  const matches = getMatchesFor(db, result.jobs.map((j) => j.id));
+  const result = await searchJobs(db, req.query as Record<string, unknown>);
+  const matches = await getMatchesFor(db, result.jobs.map((j) => j.id));
   res.json({
     ...result,
     jobs: result.jobs.map((j) => ({ ...j, match: matches.get(j.id) ?? null })),
@@ -25,32 +25,32 @@ jobsRouter.get("/search", (req, res) => {
 });
 
 // GET /api/meta — facets to populate filter controls, reflecting real data.
-jobsRouter.get("/meta", (_req, res) => {
-  const { sqlite } = getDb();
+jobsRouter.get("/meta", async (_req, res) => {
+  const { client } = getDb();
   // Count collapsed groups (distinct merge_key, NULL-guarded) so source counts and
   // the total line up with what /search returns after cross-source collapse.
   const groupExpr = "COUNT(DISTINCT coalesce(merge_key, 'id:' || id))";
-  const sources = sqlite
-    .prepare(`SELECT source, ${groupExpr} n FROM jobs GROUP BY source ORDER BY n DESC`)
-    .all();
-  const categories = sqlite
-    .prepare(
+  const sources = (
+    await client.execute(`SELECT source, ${groupExpr} n FROM jobs GROUP BY source ORDER BY n DESC`)
+  ).rows.map((r) => ({ source: r.source, n: Number(r.n) }));
+  const categories = (
+    await client.execute(
       "SELECT category, COUNT(*) n FROM jobs WHERE category IS NOT NULL GROUP BY category ORDER BY n DESC LIMIT 40"
     )
-    .all();
-  const employmentTypes = sqlite
-    .prepare(
+  ).rows.map((r) => ({ category: r.category, n: Number(r.n) }));
+  const employmentTypes = (
+    await client.execute(
       "SELECT employment_type AS employmentType, COUNT(*) n FROM jobs WHERE employment_type IS NOT NULL GROUP BY employment_type ORDER BY n DESC"
     )
-    .all();
-  const tags = sqlite
-    .prepare(
+  ).rows.map((r) => ({ employmentType: r.employmentType, n: Number(r.n) }));
+  const tags = (
+    await client.execute(
       "SELECT je.value AS tag, COUNT(*) n FROM jobs, json_each(jobs.tags) je GROUP BY je.value ORDER BY n DESC LIMIT 60"
     )
-    .all();
-  const [{ total }] = sqlite.prepare(`SELECT ${groupExpr} total FROM jobs`).all() as {
-    total: number;
-  }[];
+  ).rows.map((r) => ({ tag: r.tag, n: Number(r.n) }));
+  const total = Number(
+    (await client.execute(`SELECT ${groupExpr} total FROM jobs`)).rows[0]?.total ?? 0
+  );
   res.json({
     total,
     sources,
@@ -62,19 +62,21 @@ jobsRouter.get("/meta", (_req, res) => {
   });
 });
 
-// GET /api/jobs/:id — one job plus its tracking row (if any).
-jobsRouter.get("/jobs/:id", (req, res) => {
-  const { db, sqlite } = getDb();
+// GET /api/jobs/:id — one job plus its tracking row (if any) + cached match.
+jobsRouter.get("/jobs/:id", async (req, res) => {
+  const { db, client } = getDb();
   const id = Number(req.params.id);
-  const job = db.select().from(jobs).where(eq(jobs.id, id)).get();
+  const job = await db.select().from(jobs).where(eq(jobs.id, id)).get();
   if (!job) return res.status(404).json({ error: "Job not found" });
   // Surface the full cross-source group so the single-job shape matches /search.
   const groupKey = job.mergeKey ?? `id:${job.id}`;
-  const srcRow = sqlite
-    .prepare("SELECT group_concat(DISTINCT source) s FROM jobs WHERE coalesce(merge_key, 'id:' || id) = ?")
-    .get(groupKey) as { s: string | null } | undefined;
-  const sources = srcRow?.s ? srcRow.s.split(",") : [job.source];
-  const application = db
+  const srcRes = await client.execute({
+    sql: "SELECT group_concat(DISTINCT source) s FROM jobs WHERE coalesce(merge_key, 'id:' || id) = ?",
+    args: [groupKey],
+  });
+  const s = srcRes.rows[0]?.s as string | null | undefined;
+  const sources = s ? s.split(",") : [job.source];
+  const application = await db
     .select()
     .from(applications)
     .where(eq(applications.jobId, id))
@@ -82,7 +84,7 @@ jobsRouter.get("/jobs/:id", (req, res) => {
   res.json({
     job: { ...job, sources },
     application: application ?? null,
-    match: getMatch(db, id),
+    match: await getMatch(db, id),
   });
 });
 

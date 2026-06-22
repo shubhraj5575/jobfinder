@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
-import { getDb, type DbHandle } from "../db/index.ts";
+import { initDb, type DbHandle } from "../db/index.ts";
 import { watchlistCompanies } from "../db/schema.ts";
 import type { BoardType } from "../connectors/watchlist.ts";
 
@@ -43,13 +43,13 @@ export const AI_COMPANIES: SeedCompany[] = [
  * Idempotent: returns the number of NEW rows added. No unique constraint on the
  * table, so we existence-check per row (same approach as the POST route).
  */
-export function seedWatchlist(
+export async function seedWatchlist(
   db: DbHandle,
   companies: SeedCompany[] = AI_COMPANIES
-): number {
+): Promise<number> {
   let added = 0;
   for (const c of companies) {
-    const existing = db
+    const existing = await db
       .select()
       .from(watchlistCompanies)
       .where(
@@ -60,7 +60,7 @@ export function seedWatchlist(
       )
       .get();
     if (existing) continue;
-    db.insert(watchlistCompanies)
+    await db.insert(watchlistCompanies)
       .values({ boardType: c.boardType, slug: c.slug, label: c.label })
       .run();
     added++;
@@ -69,8 +69,8 @@ export function seedWatchlist(
 }
 
 async function main() {
-  const { db } = getDb();
-  const added = seedWatchlist(db);
+  const { db } = await initDb();
+  const added = await seedWatchlist(db);
   console.log(
     `[seed-watchlist] added ${added} new company board(s); ${AI_COMPANIES.length} in seed list. ` +
       `Run \`npm run fetch\` to pull their open roles via the watchlist connector.`

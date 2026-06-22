@@ -1,15 +1,16 @@
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
+import { createClient, type Client } from "@libsql/client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as schema from "./schema.ts";
 import { buildMergeKey } from "../connectors/normalize.ts";
 
 /**
- * Schema as raw DDL, kept in lockstep with schema.ts. We create tables on boot
- * with CREATE TABLE IF NOT EXISTS instead of a migration toolchain — zero setup,
- * portable, and the whole DB is one .db file. If you change schema.ts, mirror it
- * here.
+ * Schema as raw DDL, kept in lockstep with schema.ts. Created on boot with
+ * CREATE TABLE IF NOT EXISTS via libSQL `executeMultiple` — zero migration
+ * toolchain. The DB is libSQL/SQLite: a local file in dev/tests, or a hosted
+ * Turso database in production (TURSO_DATABASE_URL). If you change schema.ts,
+ * mirror it here.
  */
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS jobs (
@@ -37,8 +38,6 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedup_key_idx ON jobs (dedup_key);
 CREATE INDEX IF NOT EXISTS jobs_source_idx ON jobs (source);
 CREATE INDEX IF NOT EXISTS jobs_posted_at_idx ON jobs (posted_at);
--- jobs_merge_key_idx is created in migrate() instead of here: on an existing DB the
--- merge_key column doesn't exist until migrate's ALTER runs (after this DDL).
 
 CREATE TABLE IF NOT EXISTS applications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,9 +83,6 @@ CREATE TABLE IF NOT EXISTS tailored_docs (
   created_at TEXT NOT NULL
 );
 
--- v2: AI match-score cache. One row per job (unique job_id). The cache key is
--- the (job_id, job_hash, profile_hash) triple: a job re-fetch (description
--- changes) or a profile edit changes a hash and forces exactly one re-score.
 CREATE TABLE IF NOT EXISTS job_matches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
@@ -101,8 +97,6 @@ CREATE TABLE IF NOT EXISTS job_matches (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS job_matches_job_id_idx ON job_matches (job_id);
 
--- v3: canonical application answers (visa, notice, expected salary, …) for
--- quick-copy during apply. Seeded in Phase 2, edited in the Answer Bank UI.
 CREATE TABLE IF NOT EXISTS answer_bank (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key TEXT NOT NULL,
@@ -113,69 +107,90 @@ CREATE TABLE IF NOT EXISTS answer_bank (
 CREATE UNIQUE INDEX IF NOT EXISTS answer_bank_key_idx ON answer_bank (key);
 `;
 
-export type DbHandle = ReturnType<typeof drizzle<typeof schema>>;
+export type DbHandle = LibSQLDatabase<typeof schema>;
 
 export interface DbBundle {
   db: DbHandle;
-  sqlite: Database.Database;
+  /** Raw libSQL client for the few queries normalizeText can't express in SQL. */
+  client: Client;
 }
 
 /**
- * Idempotent schema migrations run after SCHEMA_SQL on every boot (server, fetch
- * script, and tests alike). Currently: the v3 `merge_key` column for cross-source
- * collapse. Safe on a fresh DB (column already present → no-op) and on the v1 DB
- * (adds the column, indexes it, and backfills existing rows). Backfill uses the
- * JS `buildMergeKey` because normalizeText isn't expressible in SQL.
+ * Idempotent post-DDL migration: the v3 `merge_key` column for cross-source
+ * collapse. Safe on a fresh DB (column present → no-op) and on a v1 DB (adds it,
+ * indexes it, backfills). Backfill uses JS `buildMergeKey` (not expressible in SQL).
  */
-export function migrate(sqlite: Database.Database): void {
-  const hasMergeKey = sqlite
-    .prepare("PRAGMA table_info(jobs)")
-    .all()
-    .some((c: any) => c.name === "merge_key");
+export async function migrate(client: Client): Promise<void> {
+  const info = await client.execute("PRAGMA table_info(jobs)");
+  const hasMergeKey = info.rows.some((c) => (c as Record<string, unknown>).name === "merge_key");
   if (!hasMergeKey) {
-    sqlite.exec("ALTER TABLE jobs ADD COLUMN merge_key TEXT");
+    await client.execute("ALTER TABLE jobs ADD COLUMN merge_key TEXT");
   }
-  sqlite.exec("CREATE INDEX IF NOT EXISTS jobs_merge_key_idx ON jobs (merge_key)");
+  await client.execute("CREATE INDEX IF NOT EXISTS jobs_merge_key_idx ON jobs (merge_key)");
 
-  const stale = sqlite
-    .prepare("SELECT id, company, title FROM jobs WHERE merge_key IS NULL")
-    .all() as { id: number; company: string; title: string }[];
-  if (stale.length) {
-    const upd = sqlite.prepare("UPDATE jobs SET merge_key = ? WHERE id = ?");
-    const backfill = sqlite.transaction((rows: typeof stale) => {
-      for (const r of rows) {
-        upd.run(buildMergeKey({ company: r.company, title: r.title }), r.id);
-      }
-    });
-    backfill(stale);
+  const stale = await client.execute(
+    "SELECT id, company, title FROM jobs WHERE merge_key IS NULL"
+  );
+  if (stale.rows.length) {
+    await client.batch(
+      stale.rows.map((r) => {
+        const row = r as Record<string, unknown>;
+        return {
+          sql: "UPDATE jobs SET merge_key = ? WHERE id = ?",
+          args: [
+            buildMergeKey({ company: String(row.company), title: String(row.title) }),
+            row.id as number,
+          ],
+        };
+      }),
+      "write"
+    );
   }
 }
 
 /**
- * Open (or create) a SQLite database at `path` and ensure the schema exists.
- * Pass ":memory:" or a temp path in tests; the app uses an on-disk file so
- * data (saved searches, tracking) survives restarts.
+ * Open (or create) a libSQL database at `url` and ensure the schema exists.
+ * - tests: `":memory:"`
+ * - dev:   `"file:./data/jobfinder.db"`
+ * - prod:  `"libsql://<db>.turso.io"` + authToken (Turso — persistent + free).
  */
-export function createDb(path: string): DbBundle {
-  if (path !== ":memory:") {
-    mkdirSync(dirname(path), { recursive: true });
+export async function createDb(url: string, authToken?: string): Promise<DbBundle> {
+  if (url.startsWith("file:")) {
+    const path = url.slice("file:".length);
+    if (path && path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   }
-  const sqlite = new Database(path);
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("foreign_keys = ON");
-  sqlite.exec(SCHEMA_SQL);
-  migrate(sqlite);
-  const db = drizzle(sqlite, { schema });
-  return { db, sqlite };
+  const client = createClient(authToken ? { url, authToken } : { url });
+  // Best-effort FK enforcement (local file/memory); Turso enforces server-side.
+  try {
+    await client.execute("PRAGMA foreign_keys = ON");
+  } catch {
+    /* not supported on some backends — ignore */
+  }
+  await client.executeMultiple(SCHEMA_SQL);
+  await migrate(client);
+  const db = drizzle(client, { schema });
+  return { db, client };
 }
 
-export const DEFAULT_DB_PATH =
-  process.env.JOBFINDER_DB ?? join(process.cwd(), "data", "jobfinder.db");
+/** Resolve the DB URL: Turso in prod, a local file otherwise. */
+export const DEFAULT_DB_URL =
+  process.env.TURSO_DATABASE_URL ||
+  (process.env.JOBFINDER_DB
+    ? `file:${process.env.JOBFINDER_DB}`
+    : `file:${join(process.cwd(), "data", "jobfinder.db")}`);
 
-let singleton: DbBundle | null = null;
+let bundle: DbBundle | null = null;
 
-/** Lazily-created shared connection for the running server. */
+/** Initialize the shared connection once (called at server startup). */
+export async function initDb(): Promise<DbBundle> {
+  if (!bundle) bundle = await createDb(DEFAULT_DB_URL, process.env.TURSO_AUTH_TOKEN);
+  return bundle;
+}
+
+/** The shared connection. Throws if accessed before initDb() — call it at boot. */
 export function getDb(): DbBundle {
-  if (!singleton) singleton = createDb(DEFAULT_DB_PATH);
-  return singleton;
+  if (!bundle) {
+    throw new Error("Database not initialized — call await initDb() before getDb()");
+  }
+  return bundle;
 }

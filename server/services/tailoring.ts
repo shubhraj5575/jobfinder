@@ -72,10 +72,10 @@ export async function tailorJob(
   const provider = opts.provider !== undefined ? opts.provider : getProvider();
   if (!provider) return null;
 
-  const job = db.select().from(jobs).where(eq(jobs.id, jobId)).get();
+  const job = await db.select().from(jobs).where(eq(jobs.id, jobId)).get();
   if (!job) return null;
 
-  const profileRow = getProfile(db);
+  const profileRow = await getProfile(db);
   if (!profileRow) return null;
 
   const text = await provider.complete(buildPrompt(job, profileRow.profile), {
@@ -84,10 +84,10 @@ export async function tailorJob(
   });
   const { resume, coverLetter } = parseDocs(text);
 
-  const match = db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get();
+  const match = await db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get();
   const now = new Date().toISOString();
 
-  const doc = db
+  const doc = await db
     .insert(tailoredDocs)
     .values({
       jobId,
@@ -100,9 +100,9 @@ export async function tailorJob(
     .get();
 
   // Link the tracked application (if any) to this latest doc.
-  const app = db.select().from(applications).where(eq(applications.jobId, jobId)).get();
+  const app = await db.select().from(applications).where(eq(applications.jobId, jobId)).get();
   if (app) {
-    db.update(applications)
+    await db.update(applications)
       .set({ tailoredDocId: doc.id, updatedAt: now })
       .where(eq(applications.jobId, jobId))
       .run();
@@ -112,14 +112,17 @@ export async function tailorJob(
 }
 
 /** Latest tailored doc for a job (no LLM). */
-export function getLatestTailored(db: DbHandle, jobId: number): TailoredDoc | null {
+export async function getLatestTailored(
+  db: DbHandle,
+  jobId: number
+): Promise<TailoredDoc | null> {
   return (
-    db
+    (await db
       .select()
       .from(tailoredDocs)
       .where(eq(tailoredDocs.jobId, jobId))
       .orderBy(desc(tailoredDocs.id))
       .limit(1)
-      .get() ?? null
+      .get()) ?? null
   );
 }

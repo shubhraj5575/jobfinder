@@ -12,31 +12,32 @@ export const CANONICAL_ANSWER_KEYS: { key: string; label: string }[] = [
 ];
 
 /** Insert any canonical keys not already present. Returns the count added. */
-export function seedAnswerBank(db: DbHandle): number {
+export async function seedAnswerBank(db: DbHandle): Promise<number> {
   const now = new Date().toISOString();
-  const existing = new Set(db.select().from(answerBank).all().map((r) => r.key));
+  const rows = await db.select().from(answerBank).all();
+  const existing = new Set(rows.map((r) => r.key));
   let added = 0;
   for (const { key, label } of CANONICAL_ANSWER_KEYS) {
     if (existing.has(key)) continue;
-    db.insert(answerBank).values({ key, label, value: null, updatedAt: now }).run();
+    await db.insert(answerBank).values({ key, label, value: null, updatedAt: now }).run();
     added++;
   }
   return added;
 }
 
-export function listAnswers(db: DbHandle): AnswerBankRow[] {
+export async function listAnswers(db: DbHandle): Promise<AnswerBankRow[]> {
   return db.select().from(answerBank).all();
 }
 
 /** Insert or update an answer by key (unique). */
-export function upsertAnswer(
+export async function upsertAnswer(
   db: DbHandle,
   input: { key: string; label?: string | null; value?: string | null }
-): AnswerBankRow {
+): Promise<AnswerBankRow> {
   const now = new Date().toISOString();
-  const existing = db.select().from(answerBank).where(eq(answerBank.key, input.key)).get();
+  const existing = await db.select().from(answerBank).where(eq(answerBank.key, input.key)).get();
   if (existing) {
-    db.update(answerBank)
+    await db.update(answerBank)
       .set({
         label: input.label !== undefined ? input.label : existing.label,
         value: input.value !== undefined ? input.value : existing.value,
@@ -45,14 +46,14 @@ export function upsertAnswer(
       .where(eq(answerBank.key, input.key))
       .run();
   } else {
-    db.insert(answerBank)
+    await db.insert(answerBank)
       .values({ key: input.key, label: input.label ?? null, value: input.value ?? null, updatedAt: now })
       .run();
   }
-  return db.select().from(answerBank).where(eq(answerBank.key, input.key)).get()!;
+  return (await db.select().from(answerBank).where(eq(answerBank.key, input.key)).get())!;
 }
 
-export function deleteAnswer(db: DbHandle, key: string): boolean {
-  const removed = db.delete(answerBank).where(eq(answerBank.key, key)).returning().get();
+export async function deleteAnswer(db: DbHandle, key: string): Promise<boolean> {
+  const removed = await db.delete(answerBank).where(eq(answerBank.key, key)).returning().get();
   return Boolean(removed);
 }

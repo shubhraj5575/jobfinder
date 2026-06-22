@@ -1,13 +1,10 @@
 # Render Blueprint — deploys Job Finder as a single Node web service.
 # Connect this repo in the Render dashboard (New → Blueprint).
 #
-# FREE TIER (as configured): runs fully, but the filesystem is EPHEMERAL — the
-# SQLite DB (jobs, profile, scores) resets on each deploy / restart / ~15-min
-# idle spin-down. Fine for trying it out; just hit ↻ Refresh after a cold start.
-#
-# PERSISTENT (recommended for real use): upgrade `plan` to `starter` (~$7/mo),
-# then uncomment the `disk:` block and the JOBFINDER_DB env var below — the DB
-# then survives restarts. Free tier rejects disks, which is why they're off here.
+# Persistence is provided by Turso (a free hosted libSQL/SQLite database), so the
+# FREE Render plan works fully and durably — no disk required. Set the two TURSO_*
+# vars below in the dashboard. Without them the app falls back to a local file DB
+# (ephemeral on Render free), which still runs but resets on restart.
 services:
   - type: web
     name: jobfinder
@@ -16,19 +13,17 @@ services:
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
-    # --- Persistence (paid plans only) — uncomment to enable: ---
-    # disk:
-    #   name: jobfinder-data
-    #   mountPath: /var/data
-    #   sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
-      # Uncomment together with the disk above (paid plans) for a persistent DB:
-      # - key: JOBFINDER_DB
-      #   value: /var/data/jobfinder.db
       # --- Set these in the Render dashboard (Environment tab) ---
-      - key: GEMINI_API_KEY # enables AI scoring + tailoring; omit to run without AI
+      # Turso database (free + persistent). Create one at turso.tech, then:
+      - key: TURSO_DATABASE_URL # e.g. libsql://your-db.turso.io
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      # AI (optional) — enables scoring + tailoring; omit to run without AI:
+      - key: GEMINI_API_KEY
         sync: false
       - key: LLM_PROVIDER
         sync: false

@@ -6,8 +6,8 @@ import { MockProvider } from "./llm/index.ts";
 
 const NOW = "2026-06-22T00:00:00.000Z";
 
-function seedJob(db: any, over: Record<string, unknown> = {}): number {
-  const row = db
+async function seedJob(db: any, over: Record<string, unknown> = {}): Promise<number> {
+  const row = await db
     .insert(jobs)
     .values({
       source: "indeed",
@@ -27,8 +27,8 @@ function seedJob(db: any, over: Record<string, unknown> = {}): number {
   return row.id;
 }
 
-function seedProfile(db: any, profile: Record<string, unknown> = { summary: "AI PM", skills: ["LLMs"] }) {
-  db.insert(resumeProfile).values({ profile, createdAt: NOW, updatedAt: NOW }).run();
+async function seedProfile(db: any, profile: Record<string, unknown> = { summary: "AI PM", skills: ["LLMs"] }) {
+  await db.insert(resumeProfile).values({ profile, createdAt: NOW, updatedAt: NOW }).run();
 }
 
 function scoreResponse(score: number) {
@@ -46,21 +46,21 @@ function scoreResponse(score: number) {
 }
 
 let bundle: DbBundle;
-beforeEach(() => {
-  bundle = createDb(":memory:");
+beforeEach(async () => {
+  bundle = await createDb(":memory:");
 });
 
 describe("scoreJob — no-op guards", () => {
   it("returns null when no provider is available", async () => {
-    const id = seedJob(bundle.db);
-    seedProfile(bundle.db);
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
     const res = await scoreJob(bundle.db, id, { provider: null });
     expect(res).toBeNull();
-    expect(bundle.db.select().from(jobMatches).all()).toHaveLength(0);
+    expect(await bundle.db.select().from(jobMatches).all()).toHaveLength(0);
   });
 
   it("returns null when there is no resume profile", async () => {
-    const id = seedJob(bundle.db);
+    const id = await seedJob(bundle.db);
     const provider = new MockProvider(scoreResponse(80));
     const res = await scoreJob(bundle.db, id, { provider });
     expect(res).toBeNull();
@@ -68,7 +68,7 @@ describe("scoreJob — no-op guards", () => {
   });
 
   it("returns null when the job does not exist", async () => {
-    seedProfile(bundle.db);
+    await seedProfile(bundle.db);
     const provider = new MockProvider(scoreResponse(80));
     expect(await scoreJob(bundle.db, 999, { provider })).toBeNull();
     expect(provider.calls).toBe(0);
@@ -77,8 +77,8 @@ describe("scoreJob — no-op guards", () => {
 
 describe("scoreJob — scoring + persistence", () => {
   it("scores a job and persists the match", async () => {
-    const id = seedJob(bundle.db);
-    seedProfile(bundle.db);
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
     const provider = new MockProvider(scoreResponse(82));
     const res = await scoreJob(bundle.db, id, { provider });
     expect(res).not.toBeNull();
@@ -88,12 +88,12 @@ describe("scoreJob — scoring + persistence", () => {
     expect(res!.dimensions?.skills?.score).toBe(80);
     expect(res!.provider).toBe("mock");
     expect(provider.calls).toBe(1);
-    expect(bundle.db.select().from(jobMatches).all()).toHaveLength(1);
+    expect(await bundle.db.select().from(jobMatches).all()).toHaveLength(1);
   });
 
   it("clamps the score into 0..100", async () => {
-    const id = seedJob(bundle.db);
-    seedProfile(bundle.db);
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
     expect((await scoreJob(bundle.db, id, { provider: new MockProvider(scoreResponse(150)) }))!.matchScore).toBe(100);
     expect((await scoreJob(bundle.db, id, { provider: new MockProvider(scoreResponse(-5)), force: true }))!.matchScore).toBe(0);
   });
@@ -101,8 +101,8 @@ describe("scoreJob — scoring + persistence", () => {
 
 describe("scoreJob — cache + invalidation", () => {
   it("cache hit: a second call for an unchanged (job, profile) does NOT call the LLM", async () => {
-    const id = seedJob(bundle.db);
-    seedProfile(bundle.db);
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
     const provider = new MockProvider(scoreResponse(75));
     await scoreJob(bundle.db, id, { provider });
     const second = await scoreJob(bundle.db, id, { provider });
@@ -111,8 +111,8 @@ describe("scoreJob — cache + invalidation", () => {
   });
 
   it("force re-scores even on a cache hit", async () => {
-    const id = seedJob(bundle.db);
-    seedProfile(bundle.db);
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
     const provider = new MockProvider(scoreResponse(75));
     await scoreJob(bundle.db, id, { provider });
     await scoreJob(bundle.db, id, { provider, force: true });
@@ -120,23 +120,23 @@ describe("scoreJob — cache + invalidation", () => {
   });
 
   it("re-scores when the job description changes (jobHash invalidation)", async () => {
-    const id = seedJob(bundle.db);
-    seedProfile(bundle.db);
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
     const provider = new MockProvider(scoreResponse(75));
     await scoreJob(bundle.db, id, { provider });
-    bundle.db.update(jobs).set({ description: "Totally new JD" }).where(eqId(jobs, id)).run();
+    await bundle.db.update(jobs).set({ description: "Totally new JD" }).where(eqId(jobs, id)).run();
     await scoreJob(bundle.db, id, { provider });
     expect(provider.calls).toBe(2);
     // still exactly one row (upsert on job_id)
-    expect(bundle.db.select().from(jobMatches).all()).toHaveLength(1);
+    expect(await bundle.db.select().from(jobMatches).all()).toHaveLength(1);
   });
 
   it("re-scores when the profile changes (profileHash invalidation)", async () => {
-    const id = seedJob(bundle.db);
-    seedProfile(bundle.db, { summary: "v1" });
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db, { summary: "v1" });
     const provider = new MockProvider(scoreResponse(75));
     await scoreJob(bundle.db, id, { provider });
-    bundle.db.update(resumeProfile).set({ profile: { summary: "v2 changed" } }).run();
+    await bundle.db.update(resumeProfile).set({ profile: { summary: "v2 changed" } }).run();
     await scoreJob(bundle.db, id, { provider });
     expect(provider.calls).toBe(2);
   });
@@ -144,10 +144,10 @@ describe("scoreJob — cache + invalidation", () => {
 
 describe("scoreTopN + getMatchesFor", () => {
   it("scores multiple jobs, capped by SCORE_BATCH_MAX", async () => {
-    seedProfile(bundle.db);
+    await seedProfile(bundle.db);
     const ids: number[] = [];
     for (let i = 0; i < SCORE_BATCH_MAX + 3; i++) {
-      ids.push(seedJob(bundle.db, { sourceId: `j${i}`, dedupKey: `k${i}`, url: `https://x/j${i}` }));
+      ids.push(await seedJob(bundle.db, { sourceId: `j${i}`, dedupKey: `k${i}`, url: `https://x/j${i}` }));
     }
     const provider = new MockProvider(scoreResponse(60));
     const scored = await scoreTopN(bundle.db, ids, { provider });
@@ -156,11 +156,11 @@ describe("scoreTopN + getMatchesFor", () => {
   });
 
   it("getMatchesFor returns a map of jobId -> match for scored jobs", async () => {
-    const a = seedJob(bundle.db, { sourceId: "a", dedupKey: "ka", url: "https://x/a" });
-    const b = seedJob(bundle.db, { sourceId: "b", dedupKey: "kb", url: "https://x/b" });
-    seedProfile(bundle.db);
+    const a = await seedJob(bundle.db, { sourceId: "a", dedupKey: "ka", url: "https://x/a" });
+    const b = await seedJob(bundle.db, { sourceId: "b", dedupKey: "kb", url: "https://x/b" });
+    await seedProfile(bundle.db);
     await scoreJob(bundle.db, a, { provider: new MockProvider(scoreResponse(88)) });
-    const map = getMatchesFor(bundle.db, [a, b]);
+    const map = await getMatchesFor(bundle.db, [a, b]);
     expect(map.get(a)?.matchScore).toBe(88);
     expect(map.has(b)).toBe(false);
   });

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { eq, desc, sql } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import { getDb } from "../db/index.ts";
 import { applications, jobs, APPLICATION_STATUSES, type ApplicationStatus } from "../db/schema.ts";
 
@@ -10,9 +10,9 @@ function isStatus(v: unknown): v is ApplicationStatus {
 }
 
 // GET /api/applications — every tracked job with its job details (Kanban data).
-applicationsRouter.get("/applications", (_req, res) => {
+applicationsRouter.get("/applications", async (_req, res) => {
   const { db } = getDb();
-  const rows = db
+  const rows = await db
     .select()
     .from(applications)
     .innerJoin(jobs, eq(applications.jobId, jobs.id))
@@ -23,20 +23,20 @@ applicationsRouter.get("/applications", (_req, res) => {
 
 // POST /api/applications { jobId, status?, notes? } — start tracking a job.
 // jobId is unique, so re-saving an already-tracked job returns the existing row.
-applicationsRouter.post("/applications", (req, res) => {
+applicationsRouter.post("/applications", async (req, res) => {
   const { db } = getDb();
   const jobId = Number(req.body?.jobId);
   if (!Number.isFinite(jobId)) return res.status(400).json({ error: "jobId required" });
 
-  const job = db.select().from(jobs).where(eq(jobs.id, jobId)).get();
+  const job = await db.select().from(jobs).where(eq(jobs.id, jobId)).get();
   if (!job) return res.status(404).json({ error: "Job not found" });
 
-  const existing = db.select().from(applications).where(eq(applications.jobId, jobId)).get();
+  const existing = await db.select().from(applications).where(eq(applications.jobId, jobId)).get();
   if (existing) return res.status(200).json(existing);
 
   const status: ApplicationStatus = isStatus(req.body?.status) ? req.body.status : "Saved";
   const now = new Date().toISOString();
-  const row = db
+  const row = await db
     .insert(applications)
     .values({
       jobId,
@@ -52,10 +52,10 @@ applicationsRouter.post("/applications", (req, res) => {
 });
 
 // PATCH /api/applications/:id { status?, notes? } — move column / edit notes.
-applicationsRouter.patch("/applications/:id", (req, res) => {
+applicationsRouter.patch("/applications/:id", async (req, res) => {
   const { db } = getDb();
   const id = Number(req.params.id);
-  const current = db.select().from(applications).where(eq(applications.id, id)).get();
+  const current = await db.select().from(applications).where(eq(applications.id, id)).get();
   if (!current) return res.status(404).json({ error: "Application not found" });
 
   const now = new Date().toISOString();
@@ -71,7 +71,7 @@ applicationsRouter.patch("/applications/:id", (req, res) => {
     patch.notes = typeof req.body.notes === "string" ? req.body.notes : null;
   }
 
-  const row = db
+  const row = await db
     .update(applications)
     .set(patch)
     .where(eq(applications.id, id))
@@ -81,34 +81,34 @@ applicationsRouter.patch("/applications/:id", (req, res) => {
 });
 
 // DELETE /api/applications/:id — stop tracking.
-applicationsRouter.delete("/applications/:id", (req, res) => {
+applicationsRouter.delete("/applications/:id", async (req, res) => {
   const { db } = getDb();
   const id = Number(req.params.id);
-  const removed = db.delete(applications).where(eq(applications.id, id)).returning().get();
+  const removed = await db.delete(applications).where(eq(applications.id, id)).returning().get();
   if (!removed) return res.status(404).json({ error: "Application not found" });
   res.json({ ok: true });
 });
 
 // GET /api/stats — pipeline counts, applications over time, response rate.
-applicationsRouter.get("/stats", (_req, res) => {
-  const { sqlite } = getDb();
-  const byStatusRows = sqlite
-    .prepare("SELECT status, COUNT(*) n FROM applications GROUP BY status")
-    .all() as { status: ApplicationStatus; n: number }[];
+applicationsRouter.get("/stats", async (_req, res) => {
+  const { client } = getDb();
+  const byStatusRows = (
+    await client.execute("SELECT status, COUNT(*) n FROM applications GROUP BY status")
+  ).rows;
 
   const byStatus: Record<string, number> = {};
   for (const s of APPLICATION_STATUSES) byStatus[s] = 0;
-  for (const r of byStatusRows) byStatus[r.status] = r.n;
+  for (const r of byStatusRows) byStatus[String(r.status)] = Number(r.n);
 
   const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
 
-  const overTime = sqlite
-    .prepare(
+  const overTime = (
+    await client.execute(
       `SELECT substr(applied_at, 1, 10) AS date, COUNT(*) n
        FROM applications WHERE applied_at IS NOT NULL
        GROUP BY date ORDER BY date`
     )
-    .all();
+  ).rows.map((r) => ({ date: r.date, n: Number(r.n) }));
 
   // Response rate = applications that advanced past Applied / total applied-out.
   const appliedOut =

@@ -325,8 +325,8 @@ describe("makeJobSpyConnector enabled() gating", () => {
 
 describe("cross-board collapse via refresh + searchJobs", () => {
   let bundle: DbBundle;
-  beforeEach(() => {
-    bundle = createDb(":memory:");
+  beforeEach(async () => {
+    bundle = await createDb(":memory:");
   });
 
   it("collapses the same company+title from two boards into one group", async () => {
@@ -361,7 +361,7 @@ describe("cross-board collapse via refresh + searchJobs", () => {
 
     await refresh(bundle.db, { connectors: [indeed, naukri] });
 
-    const res = searchJobs(bundle.db, {});
+    const res = await searchJobs(bundle.db, {});
     expect(res.total).toBe(1);
     expect(res.jobs).toHaveLength(1);
     expect([...res.jobs[0].sources].sort()).toEqual(["indeed", "naukri"]);

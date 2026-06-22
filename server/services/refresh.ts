@@ -26,10 +26,10 @@ interface RefreshOpts {
 }
 
 /** Upsert one normalized job, keyed on dedup_key. Idempotent re-fetch. */
-function upsert(db: DbHandle, j: NormalizedJob, fetchedAt: string) {
+async function upsert(db: DbHandle, j: NormalizedJob, fetchedAt: string): Promise<string> {
   const dedupKey = buildDedupKey({ company: j.company, title: j.title, url: j.url });
   const mergeKey = buildMergeKey({ company: j.company, title: j.title });
-  db.insert(jobs)
+  await db.insert(jobs)
     .values({
       source: j.source,
       sourceId: j.sourceId,
@@ -101,7 +101,7 @@ export async function refresh(
       const fetched = await connector.fetch();
       const seen = new Set<string>();
       for (const j of fetched) {
-        const key = upsert(db, j, fetchedAt);
+        const key = await upsert(db, j, fetchedAt);
         seen.add(key);
         upsertedKeys.add(key);
       }

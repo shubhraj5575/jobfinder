@@ -31,8 +31,8 @@ function fakeConnector(name: string, jobsOut: NormalizedJob[]): Connector {
 }
 
 let bundle: DbBundle;
-beforeEach(() => {
-  bundle = createDb(":memory:");
+beforeEach(async () => {
+  bundle = await createDb(":memory:");
 });
 
 describe("searchJobs cross-source collapse", () => {
@@ -45,7 +45,7 @@ describe("searchJobs cross-source collapse", () => {
     ]);
     await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
 
-    const res = searchJobs(bundle.db, {});
+    const res = await searchJobs(bundle.db, {});
     expect(res.total).toBe(1);
     expect(res.jobs).toHaveLength(1);
     expect([...res.jobs[0].sources].sort()).toEqual(["arbeitnow", "remotive"]);
@@ -65,7 +65,7 @@ describe("searchJobs cross-source collapse", () => {
     ]);
     await refresh(bundle.db, { connectors: [lean, rich] });
 
-    const res = searchJobs(bundle.db, {});
+    const res = await searchJobs(bundle.db, {});
     expect(res.total).toBe(1);
     expect(res.jobs[0].salaryMin).toBe(120000);
     expect(res.jobs[0].description).toBe("<p>Great role</p>");
@@ -80,7 +80,7 @@ describe("searchJobs cross-source collapse", () => {
     ]);
     await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
     await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
-    expect(searchJobs(bundle.db, {}).total).toBe(1);
+    expect((await searchJobs(bundle.db, {})).total).toBe(1);
   });
 
   it("filtering to one source shows only that source's listings", async () => {
@@ -92,7 +92,7 @@ describe("searchJobs cross-source collapse", () => {
     ]);
     await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
 
-    const res = searchJobs(bundle.db, { sources: "remotive" });
+    const res = await searchJobs(bundle.db, { sources: "remotive" });
     expect(res.total).toBe(1);
     expect(res.jobs[0].sources).toEqual(["remotive"]);
   });
@@ -107,32 +107,39 @@ describe("searchJobs cross-source collapse", () => {
     ]);
     await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
 
-    const rep = searchJobs(bundle.db, {}).jobs[0];
+    const rep = (await searchJobs(bundle.db, {})).jobs[0];
     // The user tracks whichever row is currently the representative.
-    bundle.sqlite
-      .prepare(
-        "INSERT INTO applications (job_id, status, created_at, updated_at) VALUES (?, 'Saved', '2026-06-01', '2026-06-01')"
-      )
-      .run(rep.id);
+    await bundle.client.execute({
+      sql: "INSERT INTO applications (job_id, status, created_at, updated_at) VALUES (?, 'Saved', '2026-06-01', '2026-06-01')",
+      args: [rep.id],
+    });
     // Now the OTHER source's row becomes strictly richer (gains a salary). Without
     // a tracked-bonus the representative would flip to it, untracking the card.
-    bundle.sqlite.prepare("UPDATE jobs SET salary_min = 120000 WHERE id <> ?").run(rep.id);
+    await bundle.client.execute({
+      sql: "UPDATE jobs SET salary_min = 120000 WHERE id <> ?",
+      args: [rep.id],
+    });
 
-    const after = searchJobs(bundle.db, {}).jobs[0];
+    const after = (await searchJobs(bundle.db, {})).jobs[0];
     expect(after.id).toBe(rep.id); // tracked row stays the representative
     expect([...after.sources].sort()).toEqual(["arbeitnow", "remotive"]); // still collapsed
   });
 
-  it("degrades NULL merge_key rows to their own group instead of collapsing them", () => {
+  it("degrades NULL merge_key rows to their own group instead of collapsing them", async () => {
     // Simulate rows that never got a merge_key (e.g. a partial write). The
     // COALESCE guard must keep them distinct, not fold every NULL into one card.
-    const ins = bundle.sqlite.prepare(
-      "INSERT INTO jobs (source, source_id, title, company, url, fetched_at, dedup_key, merge_key) VALUES (?,?,?,?,?,?,?,NULL)"
-    );
-    ins.run("a", "1", "Engineer", "Acme", "https://a.com/1", "2026-06-01", "d1");
-    ins.run("b", "2", "Engineer", "Acme", "https://b.com/2", "2026-06-01", "d2");
+    const insSql =
+      "INSERT INTO jobs (source, source_id, title, company, url, fetched_at, dedup_key, merge_key) VALUES (?,?,?,?,?,?,?,NULL)";
+    await bundle.client.execute({
+      sql: insSql,
+      args: ["a", "1", "Engineer", "Acme", "https://a.com/1", "2026-06-01", "d1"],
+    });
+    await bundle.client.execute({
+      sql: insSql,
+      args: ["b", "2", "Engineer", "Acme", "https://b.com/2", "2026-06-01", "d2"],
+    });
 
-    const res = searchJobs(bundle.db, {});
+    const res = await searchJobs(bundle.db, {});
     expect(res.total).toBe(2);
   });
 });

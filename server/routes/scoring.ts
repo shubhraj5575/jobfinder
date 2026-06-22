@@ -9,19 +9,19 @@ import { getProfile } from "../services/profile.ts";
 export const scoringRouter = Router();
 
 /** Guard shared by the scoring endpoints: returns an error string or null. */
-function precheck(db: ReturnType<typeof getDb>["db"]): string | null {
+async function precheck(db: ReturnType<typeof getDb>["db"]): Promise<string | null> {
   if (!getProvider()) return "No LLM provider configured (set GEMINI_API_KEY)";
-  if (!getProfile(db)) return "No resume profile saved";
+  if (!(await getProfile(db))) return "No resume profile saved";
   return null;
 }
 
 // POST /api/jobs/:id/score — score one job now (lazy; never during refresh).
 scoringRouter.post("/jobs/:id/score", async (req, res) => {
   const { db } = getDb();
-  const err = precheck(db);
+  const err = await precheck(db);
   if (err) return res.status(409).json({ error: err });
   const id = Number(req.params.id);
-  if (!db.select().from(jobs).where(eq(jobs.id, id)).get()) {
+  if (!(await db.select().from(jobs).where(eq(jobs.id, id)).get())) {
     return res.status(404).json({ error: "Job not found" });
   }
   const force = req.query.force === "true" || req.body?.force === true;
@@ -30,15 +30,15 @@ scoringRouter.post("/jobs/:id/score", async (req, res) => {
 });
 
 // GET /api/jobs/:id/score — cached match only (no LLM call).
-scoringRouter.get("/jobs/:id/score", (req, res) => {
+scoringRouter.get("/jobs/:id/score", async (req, res) => {
   const { db } = getDb();
-  res.json({ match: getMatch(db, Number(req.params.id)) });
+  res.json({ match: await getMatch(db, Number(req.params.id)) });
 });
 
 // POST /api/score/batch { jobIds: number[] } — score up to SCORE_BATCH_MAX.
 scoringRouter.post("/score/batch", async (req, res) => {
   const { db } = getDb();
-  const err = precheck(db);
+  const err = await precheck(db);
   if (err) return res.status(409).json({ error: err });
   const ids = Array.isArray(req.body?.jobIds)
     ? req.body.jobIds.map(Number).filter(Number.isFinite)
@@ -48,10 +48,10 @@ scoringRouter.post("/score/batch", async (req, res) => {
 });
 
 // GET /api/matches?sort=score&limit=50 — scored jobs, best first.
-scoringRouter.get("/matches", (req, res) => {
+scoringRouter.get("/matches", async (req, res) => {
   const { db } = getDb();
   const limit = Math.min(Number(req.query.limit) || 50, 200);
-  const top = db
+  const top = await db
     .select()
     .from(jobMatches)
     .orderBy(desc(jobMatches.matchScore))
@@ -59,7 +59,7 @@ scoringRouter.get("/matches", (req, res) => {
     .all();
   const ids = top.map((m) => m.jobId);
   const jobRows = ids.length
-    ? db.select().from(jobs).where(inArray(jobs.id, ids)).all()
+    ? await db.select().from(jobs).where(inArray(jobs.id, ids)).all()
     : [];
   const jobById = new Map(jobRows.map((j) => [j.id, j]));
   const out = top

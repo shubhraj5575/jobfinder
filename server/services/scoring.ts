@@ -92,8 +92,8 @@ function buildPrompt(
   ].join("\n");
 }
 
-function readProfile(db: DbHandle): unknown | null {
-  const row = db.select().from(resumeProfile).limit(1).get();
+async function readProfile(db: DbHandle): Promise<unknown | null> {
+  const row = await db.select().from(resumeProfile).limit(1).get();
   if (!row || row.profile == null) return null;
   return row.profile;
 }
@@ -118,16 +118,16 @@ export async function scoreJob(
   const provider = opts.provider !== undefined ? opts.provider : getProvider();
   if (!provider) return null;
 
-  const job = db.select().from(jobs).where(eq(jobs.id, jobId)).get();
+  const job = await db.select().from(jobs).where(eq(jobs.id, jobId)).get();
   if (!job) return null;
 
-  const profile = readProfile(db);
+  const profile = await readProfile(db);
   if (profile == null) return null;
 
   const jobHash = jobHashOf(job);
   const profileHash = profileHashOf(profile);
 
-  const existing = db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get();
+  const existing = await db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get();
   if (
     !opts.force &&
     existing &&
@@ -144,7 +144,7 @@ export async function scoreJob(
   const parsed = parseScore(text);
   const now = new Date().toISOString();
 
-  db.insert(jobMatches)
+  await db.insert(jobMatches)
     .values({
       jobId,
       matchScore: parsed.score,
@@ -171,7 +171,7 @@ export async function scoreJob(
     })
     .run();
 
-  return db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get() ?? null;
+  return (await db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get()) ?? null;
 }
 
 /** Score up to SCORE_BATCH_MAX jobs (sequential — gentle on free-tier limits). */
@@ -195,15 +195,18 @@ export async function scoreTopN(
 }
 
 /** Cached matches for a set of jobIds (no LLM). Used to attach scores to search. */
-export function getMatchesFor(db: DbHandle, jobIds: number[]): Map<number, JobMatch> {
+export async function getMatchesFor(
+  db: DbHandle,
+  jobIds: number[]
+): Promise<Map<number, JobMatch>> {
   const map = new Map<number, JobMatch>();
   if (!jobIds.length) return map;
-  const rows = db.select().from(jobMatches).where(inArray(jobMatches.jobId, jobIds)).all();
+  const rows = await db.select().from(jobMatches).where(inArray(jobMatches.jobId, jobIds)).all();
   for (const r of rows) map.set(r.jobId, r);
   return map;
 }
 
 /** Single cached match (no LLM). */
-export function getMatch(db: DbHandle, jobId: number): JobMatch | null {
-  return db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get() ?? null;
+export async function getMatch(db: DbHandle, jobId: number): Promise<JobMatch | null> {
+  return (await db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get()) ?? null;
 }

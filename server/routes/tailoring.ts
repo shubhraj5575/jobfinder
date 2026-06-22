@@ -13,9 +13,9 @@ export const tailoringRouter = Router();
 tailoringRouter.post("/jobs/:id/tailor", async (req, res) => {
   const { db } = getDb();
   if (!getProvider()) return res.status(409).json({ error: "No LLM provider configured (set GEMINI_API_KEY)" });
-  if (!getProfile(db)) return res.status(409).json({ error: "No resume profile saved" });
+  if (!(await getProfile(db))) return res.status(409).json({ error: "No resume profile saved" });
   const id = Number(req.params.id);
-  if (!db.select().from(jobs).where(eq(jobs.id, id)).get()) {
+  if (!(await db.select().from(jobs).where(eq(jobs.id, id)).get())) {
     return res.status(404).json({ error: "Job not found" });
   }
   const doc = await tailorJob(db, id);
@@ -23,7 +23,7 @@ tailoringRouter.post("/jobs/:id/tailor", async (req, res) => {
 });
 
 // GET /api/jobs/:id/tailor — latest stored tailored doc (no LLM).
-tailoringRouter.get("/jobs/:id/tailor", (req, res) => {
+tailoringRouter.get("/jobs/:id/tailor", async (req, res) => {
   const { db } = getDb();
-  res.json({ doc: getLatestTailored(db, Number(req.params.id)) });
+  res.json({ doc: await getLatestTailored(db, Number(req.params.id)) });
 });

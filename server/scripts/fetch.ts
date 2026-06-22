@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { getDb } from "../db/index.ts";
+import { initDb } from "../db/index.ts";
 import { refresh } from "../services/refresh.ts";
 
 /**
@@ -7,7 +7,7 @@ import { refresh } from "../services/refresh.ts";
  * Shares the same connectors + DB as the server.
  */
 async function main() {
-  const { db } = getDb();
+  const { db } = await initDb();
   const result = await refresh(db);
   for (const s of result.sources) {
     console.log(`  ${s.label.padEnd(12)} ${s.status.padEnd(8)} ${s.count} jobs${s.error ? ` — ${s.error}` : ""}`);

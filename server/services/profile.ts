@@ -49,8 +49,8 @@ export interface ProfileRow {
 const DEFAULT_RESUME_PATH = "BA final v2-2 (1).pdf";
 
 /** Read the single resume profile row, parsed; null if none saved yet. */
-export function getProfile(db: DbHandle): ProfileRow | null {
-  const row = db.select().from(resumeProfile).limit(1).get();
+export async function getProfile(db: DbHandle): Promise<ProfileRow | null> {
+  const row = await db.select().from(resumeProfile).limit(1).get();
   if (!row || row.profile == null) return null;
   return {
     profile: ProfileSchema.parse(row.profile),
@@ -60,18 +60,22 @@ export function getProfile(db: DbHandle): ProfileRow | null {
 }
 
 /** Validate + upsert the single resume profile row. Throws ZodError on bad input. */
-export function saveProfile(db: DbHandle, input: unknown, filePath?: string): ProfileRow {
+export async function saveProfile(
+  db: DbHandle,
+  input: unknown,
+  filePath?: string
+): Promise<ProfileRow> {
   const profile = ProfileSchema.parse(input);
   const now = new Date().toISOString();
-  const existing = db.select().from(resumeProfile).limit(1).get();
+  const existing = await db.select().from(resumeProfile).limit(1).get();
   const path = filePath ?? existing?.filePath ?? DEFAULT_RESUME_PATH;
   if (existing) {
-    db.update(resumeProfile)
+    await db.update(resumeProfile)
       .set({ profile, filePath: path, updatedAt: now })
       .where(eq(resumeProfile.id, existing.id))
       .run();
   } else {
-    db.insert(resumeProfile)
+    await db.insert(resumeProfile)
       .values({ profile, filePath: path, createdAt: now, updatedAt: now })
       .run();
   }

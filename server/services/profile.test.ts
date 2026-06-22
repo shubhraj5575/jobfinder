@@ -15,34 +15,34 @@ const VALID = {
 };
 
 let bundle: DbBundle;
-beforeEach(() => {
-  bundle = createDb(":memory:");
+beforeEach(async () => {
+  bundle = await createDb(":memory:");
 });
 
 describe("profile service", () => {
-  it("saves and reads back a valid profile (single row)", () => {
-    const saved = saveProfile(bundle.db, VALID);
+  it("saves and reads back a valid profile (single row)", async () => {
+    const saved = await saveProfile(bundle.db, VALID);
     expect(saved.profile.summary).toBe(VALID.summary);
-    const got = getProfile(bundle.db);
+    const got = await getProfile(bundle.db);
     expect(got?.profile.targetArchetypes).toEqual(["ai_pm", "pm_apm"]);
     expect(got?.profile.skills).toContain("LLMs");
   });
 
-  it("getProfile returns null before any save", () => {
-    expect(getProfile(bundle.db)).toBeNull();
+  it("getProfile returns null before any save", async () => {
+    expect(await getProfile(bundle.db)).toBeNull();
   });
 
-  it("saving twice updates the same row (no duplicate)", () => {
-    saveProfile(bundle.db, VALID);
-    saveProfile(bundle.db, { ...VALID, summary: "updated" });
+  it("saving twice updates the same row (no duplicate)", async () => {
+    await saveProfile(bundle.db, VALID);
+    await saveProfile(bundle.db, { ...VALID, summary: "updated" });
     // exactly one row
-    const rows = bundle.sqlite.prepare("SELECT COUNT(*) n FROM resume_profile").get() as { n: number };
-    expect(rows.n).toBe(1);
-    expect(getProfile(bundle.db)?.profile.summary).toBe("updated");
+    const rows = (await bundle.client.execute("SELECT COUNT(*) n FROM resume_profile")).rows[0];
+    expect(Number(rows.n)).toBe(1);
+    expect((await getProfile(bundle.db))?.profile.summary).toBe("updated");
   });
 
-  it("rejects an invalid archetype", () => {
-    expect(() => saveProfile(bundle.db, { ...VALID, targetArchetypes: ["not_a_real_one"] })).toThrow();
+  it("rejects an invalid archetype", async () => {
+    await expect(saveProfile(bundle.db, { ...VALID, targetArchetypes: ["not_a_real_one"] })).rejects.toThrow();
   });
 
   it("applies defaults for omitted optional fields", () => {

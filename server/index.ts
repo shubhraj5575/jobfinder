@@ -3,7 +3,7 @@ import express from "express";
 import cors from "cors";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { getDb } from "./db/index.ts";
+import { initDb } from "./db/index.ts";
 import { jobsRouter } from "./routes/jobs.ts";
 import { applicationsRouter } from "./routes/applications.ts";
 import { savedSearchesRouter } from "./routes/savedSearches.ts";
@@ -27,8 +27,8 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 
-// Ensure the DB + schema exist before serving.
-getDb();
+// Ensure the DB + schema exist before serving (libSQL/Turso init is async).
+await initDb();
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.use("/api", jobsRouter);

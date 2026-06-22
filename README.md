@@ -47,31 +47,30 @@ npm run build      # builds the SPA into dist-client/
 npm start          # Express serves the SPA + API on PORT (default 8787)
 ```
 
-## Deploy (Render)
+## Deploy (Render + Turso — 100% free & persistent)
 
-This app is a single long-running Node server with an on-disk SQLite database, so
-it needs a host with a **persistent disk** — not a serverless platform like Vercel
-(where the DB would reset every request). [`render.yaml`](render.yaml) is a ready
-Render Blueprint.
+The database is libSQL/SQLite: a local file in dev, or a hosted **Turso** database
+in production. Turso's free tier makes the data durable, so the app deploys fully
+free on **Render's free plan** with no disk. [`render.yaml`](render.yaml) is a ready
+Blueprint. (Vercel is unsuitable — serverless functions can't run this persistent,
+long-lived server.)
 
-1. Push to GitHub (already done).
+1. **Create a free Turso DB** at [turso.tech](https://turso.tech) (or the CLI:
+   `turso db create jobfinder` then `turso db show --url jobfinder` and
+   `turso db tokens create jobfinder`). Note the `libsql://…` URL + auth token.
 2. Render dashboard → **New → Blueprint** → connect this repo. Render reads
-   `render.yaml`: builds with `npm ci --include=dev && npm run build`, starts with
-   `npm start`.
-3. In the service's **Environment** tab, add `GEMINI_API_KEY` (and optionally
-   `LLM_PROVIDER` / `GEMINI_MODEL` / `OPENROUTER_API_KEY`). Without a key the app
-   still runs — AI features just stay hidden.
-4. First load shows **0 jobs** — click **↻ Refresh** to pull the keyless
-   worldwide-remote sources.
+   `render.yaml`: builds with `npm ci --include=dev && npm run build`, starts `npm start`.
+3. In the service's **Environment** tab set `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`
+   (persistence), and optionally `GEMINI_API_KEY` (AI scoring/tailoring — omit to run
+   without AI).
+4. Open the URL → click **↻ Refresh** to pull the worldwide-remote sources. Data now
+   persists across restarts/redeploys (it lives in Turso, not on Render).
 
-**Persistence:** the free plan has an *ephemeral* filesystem (the SQLite DB resets
-on restart / ~15-min idle spin-down — re-Refresh after a cold start). For a DB that
-survives restarts, upgrade `plan` to `starter` in `render.yaml` and uncomment the
-`disk:` block + `JOBFINDER_DB` env var (free tier rejects disks).
-
-> JobSpy scraping (Indeed/Naukri/…) needs Python + `python-jobspy` on the host, so
-> it stays dormant on a plain Node deploy — the keyless sources + watchlist + AI all
-> work. Other persistent-disk hosts (Railway, Fly.io) work the same way.
+> Without the `TURSO_*` vars the app uses a local libSQL file — fine for dev, but on
+> Render free that file is ephemeral (resets on restart). Set the Turso vars for
+> durable data. JobSpy scraping (Indeed/Naukri/…) needs Python + `python-jobspy` on
+> the host, so it stays dormant on a plain Node deploy — keyless sources + watchlist
+> + AI all work. Railway/Fly.io work the same way.
 
 ## Other commands
 

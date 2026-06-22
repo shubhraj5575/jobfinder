@@ -89,14 +89,17 @@ export interface SearchResult {
  * contributing source is aggregated into `sources`. Filters apply BEFORE grouping,
  * so narrowing to one source shows that source's listings.
  */
-export function searchJobs(db: DbHandle, q: Record<string, unknown>): SearchResult {
+export async function searchJobs(
+  db: DbHandle,
+  q: Record<string, unknown>
+): Promise<SearchResult> {
   const where = buildJobWhere(q);
   const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
   const offset = Math.max(Number(q.offset) || 0, 0);
 
   const groupKey = sql`coalesce(${jobs.mergeKey}, 'id:' || ${jobs.id})`;
 
-  const rows = db
+  const rows = await db
     .select({
       ...getTableColumns(jobs),
       // EXACTLY ONE max/min in this query: SQLite then fills the bare columns
@@ -124,7 +127,7 @@ export function searchJobs(db: DbHandle, q: Record<string, unknown>): SearchResu
     .offset(offset)
     .all();
 
-  const [{ total }] = db
+  const [{ total }] = await db
     .select({ total: sql<number>`count(distinct ${groupKey})` })
     .from(jobs)
     .where(where)

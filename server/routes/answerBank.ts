@@ -10,18 +10,18 @@ import {
 export const answerBankRouter = Router();
 
 // GET /api/answers — all saved application answers.
-answerBankRouter.get("/answers", (_req, res) => {
-  res.json(listAnswers(getDb().db));
+answerBankRouter.get("/answers", async (_req, res) => {
+  res.json(await listAnswers(getDb().db));
 });
 
 // POST /api/answers/seed — ensure canonical keys exist.
-answerBankRouter.post("/answers/seed", (_req, res) => {
-  res.json({ added: seedAnswerBank(getDb().db) });
+answerBankRouter.post("/answers/seed", async (_req, res) => {
+  res.json({ added: await seedAnswerBank(getDb().db) });
 });
 
 // PUT /api/answers/:key — upsert one answer.
-answerBankRouter.put("/answers/:key", (req, res) => {
-  const row = upsertAnswer(getDb().db, {
+answerBankRouter.put("/answers/:key", async (req, res) => {
+  const row = await upsertAnswer(getDb().db, {
     key: req.params.key,
     label: req.body?.label,
     value: req.body?.value,
@@ -30,8 +30,8 @@ answerBankRouter.put("/answers/:key", (req, res) => {
 });
 
 // DELETE /api/answers/:key
-answerBankRouter.delete("/answers/:key", (req, res) => {
-  const ok = deleteAnswer(getDb().db, req.params.key);
+answerBankRouter.delete("/answers/:key", async (req, res) => {
+  const ok = await deleteAnswer(getDb().db, req.params.key);
   if (!ok) return res.status(404).json({ error: "Answer not found" });
   res.json({ ok: true });
 });
