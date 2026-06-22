@@ -6,7 +6,7 @@ import { getProfile } from "./profile.ts";
 
 const MAX_TOKENS = Number(process.env.TAILOR_MAX_TOKENS) > 0
   ? Number(process.env.TAILOR_MAX_TOKENS)
-  : 2048;
+  : 4096;
 
 function truncate(s: string | null | undefined, n: number): string {
   if (!s) return "";

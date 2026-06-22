@@ -26,6 +26,11 @@ export function geminiProvider(): LlmProvider {
           generationConfig: {
             maxOutputTokens: opts.maxTokens ?? 2048,
             temperature: opts.temperature ?? 0.2,
+            // Disable "thinking" on 2.5/flash models: otherwise reasoning tokens
+            // eat maxOutputTokens and truncate our JSON. Scoring/tailoring want
+            // structured output, not deep reasoning. (Override model via env if
+            // you pick a model that requires thinking.)
+            thinkingConfig: { thinkingBudget: 0 },
             ...(opts.responseJson ? { responseMimeType: "application/json" } : {}),
           },
         },
