@@ -1,3 +1,26 @@
+export interface MatchDimension {
+  score: number;
+  note: string;
+}
+export interface MatchDimensions {
+  skills?: MatchDimension;
+  seniority?: MatchDimension;
+  domain?: MatchDimension;
+  location?: MatchDimension;
+}
+
+/** Cached AI match score for a job (Phase 2). */
+export interface JobMatch {
+  id: number;
+  jobId: number;
+  matchScore: number;
+  archetype: string | null;
+  rationale: string | null;
+  dimensions: MatchDimensions | null;
+  provider: string | null;
+  createdAt: string;
+}
+
 export interface Job {
   id: number;
   source: string;
@@ -20,6 +43,8 @@ export interface Job {
   dedupKey: string;
   /** Every source this collapsed listing was found on (1+). Drives "also on …" badges. */
   sources: string[];
+  /** Cached AI match score, attached read-time by /search and /jobs/:id. */
+  match?: JobMatch | null;
 }
 
 export type ApplicationStatus =
@@ -83,6 +108,67 @@ export interface Meta {
   employmentTypes: { employmentType: string; n: number }[];
   tags: { tag: string; n: number }[];
   registry: { name: string; label: string; enabled: boolean }[];
+  llm: { configured: boolean; provider: string | null };
+}
+
+export const ARCHETYPES = ["ai_pm", "pm_apm", "ai_engineer", "business_data_analyst"] as const;
+export type Archetype = (typeof ARCHETYPES)[number];
+
+export const ARCHETYPE_LABELS: Record<Archetype, string> = {
+  ai_pm: "AI Product Manager",
+  pm_apm: "Product / Associate PM",
+  ai_engineer: "AI Product Engineer",
+  business_data_analyst: "Business / Data Analyst",
+};
+
+export interface ProfilePreferences {
+  geo: string[];
+  remoteOk: boolean;
+  salaryExpectation?: string;
+  workAuth?: string;
+  noticePeriodDays?: number;
+}
+export interface ProfileExperience {
+  company: string;
+  title: string;
+  period?: string;
+  achievements: string[];
+}
+export interface ProfileEducation {
+  school: string;
+  degree?: string;
+  period?: string;
+}
+export interface Profile {
+  summary: string;
+  targetRoles: string[];
+  targetArchetypes: Archetype[];
+  skills: string[];
+  experiences: ProfileExperience[];
+  education: ProfileEducation[];
+  preferences: ProfilePreferences;
+}
+export interface ProfileRow {
+  profile: Profile;
+  filePath: string | null;
+  updatedAt: string;
+}
+
+export interface TailoredDoc {
+  id: number;
+  jobId: number;
+  resumeMarkdown: string | null;
+  coverLetterMarkdown: string | null;
+  matchScore: number | null;
+  createdAt: string;
+}
+
+export interface AnswerBankRow {
+  id: number;
+  key: string;
+  label: string | null;
+  value: string | null;
+  updatedAt: string;
 }
 
 export interface SourceResult {

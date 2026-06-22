@@ -17,8 +17,10 @@ import JobDrawer from "./components/JobDrawer";
 import Board from "./components/Board";
 import StatsPanel from "./components/Stats";
 import Companies from "./components/Companies";
+import ProfileEditor from "./components/ProfileEditor";
+import AnswerBank from "./components/AnswerBank";
 
-type View = "search" | "board" | "stats" | "companies";
+type View = "search" | "board" | "stats" | "companies" | "profile" | "answers";
 
 export default function App() {
   const [view, setView] = useState<View>("search");
@@ -187,6 +189,7 @@ export default function App() {
                 selectedId={selected?.id ?? null}
                 onSelect={setSelected}
                 onTrack={handleTrack}
+                scoringEnabled={meta?.llm?.configured ?? false}
               />
             </>
           )}
@@ -202,12 +205,17 @@ export default function App() {
           {view === "companies" && (
             <Companies onChanged={loadMeta} showToast={showToast} />
           )}
+          {view === "profile" && (
+            <ProfileEditor showToast={showToast} onSaved={loadMeta} />
+          )}
+          {view === "answers" && <AnswerBank showToast={showToast} />}
         </main>
       </div>
 
       <JobDrawer
         job={selected}
         application={selectedApp}
+        llmConfigured={meta?.llm?.configured ?? false}
         onClose={() => setSelected(null)}
         onTrack={handleTrack}
         onStatusChange={handleDrawerStatus}
@@ -246,6 +254,8 @@ function Header({
     { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}` },
     { key: "stats", label: "Stats" },
     { key: "companies", label: "Companies" },
+    { key: "profile", label: "Profile" },
+    { key: "answers", label: "Answers" },
   ];
   return (
     <header className="flex items-center gap-4 border-b border-slate-200 bg-white px-5 py-3">

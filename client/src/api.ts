@@ -2,13 +2,18 @@ import type {
   ApplicationStatus,
   ApplicationWithJob,
   Application,
+  AnswerBankRow,
   BoardType,
   Filters,
   Job,
+  JobMatch,
   Meta,
+  Profile,
+  ProfileRow,
   RefreshResult,
   SavedSearch,
   Stats,
+  TailoredDoc,
   WatchlistCompany,
 } from "./types";
 
@@ -45,7 +50,8 @@ export const api = {
       `/api/search?${filtersToParams(f)}&limit=${limit}&offset=${offset}`
     ),
   meta: () => http<Meta>("/api/meta"),
-  job: (id: number) => http<{ job: Job; application: Application | null }>(`/api/jobs/${id}`),
+  job: (id: number) =>
+    http<{ job: Job; application: Application | null; match: JobMatch | null }>(`/api/jobs/${id}`),
   refresh: () => http<RefreshResult>("/api/refresh", { method: "POST" }),
 
   applications: () => http<ApplicationWithJob[]>("/api/applications"),
@@ -81,4 +87,42 @@ export const api = {
     }),
   deleteWatchlist: (id: number) =>
     http<{ ok: true }>(`/api/watchlist/${id}`, { method: "DELETE" }),
+
+  // --- Phase 2: AI scoring + profile ---
+  scoreJob: (id: number, force = false) =>
+    http<{ match: JobMatch | null }>(`/api/jobs/${id}/score`, {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  getScore: (id: number) => http<{ match: JobMatch | null }>(`/api/jobs/${id}/score`),
+  scoreBatch: (jobIds: number[]) =>
+    http<{ scored: number; matches: JobMatch[] }>("/api/score/batch", {
+      method: "POST",
+      body: JSON.stringify({ jobIds }),
+    }),
+  getProfile: () => http<ProfileRow | null>("/api/profile"),
+  saveProfile: (profile: Profile) =>
+    http<ProfileRow>("/api/profile", { method: "PUT", body: JSON.stringify({ profile }) }),
+
+  // --- Phase 3: tailoring + answer bank ---
+  tailor: (id: number) =>
+    http<{ doc: TailoredDoc | null }>(`/api/jobs/${id}/tailor`, { method: "POST" }),
+  getTailored: (id: number) => http<{ doc: TailoredDoc | null }>(`/api/jobs/${id}/tailor`),
+  answers: () => http<AnswerBankRow[]>("/api/answers"),
+  putAnswer: (key: string, body: { label?: string; value?: string }) =>
+    http<AnswerBankRow>(`/api/answers/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteAnswer: (key: string) =>
+    http<{ ok: true }>(`/api/answers/${encodeURIComponent(key)}`, { method: "DELETE" }),
+  seedAnswers: () => http<{ added: number }>("/api/answers/seed", { method: "POST" }),
 };
+
+/** Shared helper for the AI score badge color (0..100). */
+export function scoreColor(score: number): string {
+  if (score >= 80) return "bg-emerald-100 text-emerald-800";
+  if (score >= 60) return "bg-lime-100 text-lime-800";
+  if (score >= 40) return "bg-amber-100 text-amber-800";
+  return "bg-rose-100 text-rose-700";
+}

@@ -85,6 +85,33 @@ npm run fetch:jobspy                           # scrape now
 Each board is its own `source` (`indeed`, `naukri`, …), so cross-source dedup and the
 UI source filters work, and a posting found on two boards collapses to one card.
 
+## Optional: AI match-scoring, tailoring & apply-assist
+
+Set **any one** LLM provider key and the app unlocks AI features. With no key it runs
+fully and the AI affordances stay hidden — zero cost, nothing breaks.
+
+```bash
+echo "GEMINI_API_KEY=your-free-tier-key" >> .env   # or CLAUDE_/OPENAI_/OPENROUTER_API_KEY
+```
+
+- **Profile tab** — save your resume profile (summary, target roles/archetypes, skills,
+  preferences). Drives scoring + tailoring. (`server/services/profile.ts`, Zod-validated.)
+- **Match scoring** — open a job → **✨ Score match**. A/B/C/D/F-style 0–100 score with a
+  per-dimension breakdown (skills / seniority / domain / location) + archetype + rationale.
+  Scores are **cached** on `(job, profile)` — a job re-fetch or profile edit re-scores
+  exactly once; nothing re-scores otherwise. Scoring is **lazy** (button only) — never on
+  refresh. Sort search results by score with the "Sort by match score" toggle.
+- **Tailoring** — **✨ Tailor resume + cover letter** generates ATS-keyword-mirrored
+  markdown you copy into the real application. Latest-wins; snapshots the match score.
+- **Answer bank** — canonical application answers (visa, notice, expected salary, …) with
+  quick-copy buttons in the job drawer.
+- **Safety:** the system **never logs into a job site or submits anything** — it produces
+  text and opens the posting in a new tab ("Open & apply ↗") for you to apply yourself.
+
+Provider preference order is gemini → claude → openai → openrouter (override with
+`LLM_PROVIDER`). Defaults: Gemini `gemini-2.0-flash`, Claude `claude-opus-4-8` — override
+any with `*_MODEL`. See `.env.example`.
+
 ## How it works
 
 - **Connectors** (`server/connectors/`) each `fetch()` a source and `map*()` it into

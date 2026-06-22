@@ -1,5 +1,7 @@
+import { useMemo, useState } from "react";
 import type { Job } from "../types";
 import { timeAgo, formatSalary, SOURCE_LABELS } from "../lib/format";
+import { scoreColor } from "../api";
 import { toText } from "../lib/sanitize";
 
 interface Props {
@@ -10,6 +12,8 @@ interface Props {
   selectedId: number | null;
   onSelect: (job: Job) => void;
   onTrack: (job: Job) => void;
+  /** When true (a provider is configured), show the Match-score sort toggle. */
+  scoringEnabled?: boolean;
 }
 
 const SOURCE_COLOR: Record<string, string> = {
@@ -56,7 +60,19 @@ function JobCard({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-semibold text-slate-900 truncate">{job.title}</h3>
+          <div className="flex items-center gap-2">
+            {job.match && (
+              <span
+                title={job.match.rationale ?? "AI match score"}
+                className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-bold ${scoreColor(
+                  job.match.matchScore
+                )}`}
+              >
+                {job.match.matchScore}
+              </span>
+            )}
+            <h3 className="font-semibold text-slate-900 truncate">{job.title}</h3>
+          </div>
           <p className="text-sm text-slate-600 truncate">{job.company}</p>
         </div>
         <button
@@ -113,13 +129,33 @@ export default function JobList({
   selectedId,
   onSelect,
   onTrack,
+  scoringEnabled = false,
 }: Props) {
+  const [sortByScore, setSortByScore] = useState(false);
+  const shown = useMemo(() => {
+    if (!sortByScore) return jobs;
+    return [...jobs].sort(
+      (a, b) => (b.match?.matchScore ?? -1) - (a.match?.matchScore ?? -1)
+    );
+  }, [jobs, sortByScore]);
+
   return (
     <div className="flex-1 overflow-y-auto p-4">
       <div className="mb-3 flex items-center justify-between">
         <p className="text-sm text-slate-500">
           {loading ? "Searching…" : `${total.toLocaleString()} ${total === 1 ? "job" : "jobs"}`}
         </p>
+        {scoringEnabled && (
+          <label className="flex items-center gap-1.5 text-xs text-slate-500">
+            <input
+              type="checkbox"
+              checked={sortByScore}
+              onChange={(e) => setSortByScore(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Sort by match score
+          </label>
+        )}
       </div>
 
       {!loading && jobs.length === 0 && (
@@ -129,7 +165,7 @@ export default function JobList({
       )}
 
       <div className="grid gap-3">
-        {jobs.map((job) => (
+        {shown.map((job) => (
           <JobCard
             key={job.id}
             job={job}
