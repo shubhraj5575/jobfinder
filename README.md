@@ -109,7 +109,7 @@ echo "GEMINI_API_KEY=your-free-tier-key" >> .env   # or CLAUDE_/OPENAI_/OPENROUT
   text and opens the posting in a new tab ("Open & apply ↗") for you to apply yourself.
 
 Provider preference order is gemini → claude → openai → openrouter (override with
-`LLM_PROVIDER`). Defaults: Gemini `gemini-2.0-flash`, Claude `claude-opus-4-8` — override
+`LLM_PROVIDER`). Defaults: Gemini `gemini-2.5-flash`, Claude `claude-opus-4-8` — override
 any with `*_MODEL`. See `.env.example`.
 
 ## How it works

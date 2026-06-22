@@ -7,7 +7,10 @@ import { postJson } from "./http.ts";
  */
 export function geminiProvider(): LlmProvider {
   const apiKey = process.env.GEMINI_API_KEY ?? "";
-  const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+  // gemini-2.5-flash: current free-tier flash (verified 2026-06; the older
+  // gemini-2.0-flash was shut down). Override with GEMINI_MODEL if your tier
+  // offers a newer one (e.g. gemini-3.5-flash / gemini-3.1-flash-lite).
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
   return {
     name: "gemini",
     model,
