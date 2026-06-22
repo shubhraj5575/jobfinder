@@ -8,6 +8,9 @@ import { jobsRouter } from "./routes/jobs.ts";
 import { applicationsRouter } from "./routes/applications.ts";
 import { savedSearchesRouter } from "./routes/savedSearches.ts";
 import { watchlistRouter } from "./routes/watchlist.ts";
+import { profileRouter } from "./routes/profile.ts";
+import { scoringRouter } from "./routes/scoring.ts";
+import { answerBankRouter } from "./routes/answerBank.ts";
 
 const isProd = process.env.NODE_ENV === "production";
 // In prod, Express is the only server and owns the public PORT. In dev, Vite is
@@ -31,6 +34,9 @@ app.use("/api", jobsRouter);
 app.use("/api", applicationsRouter);
 app.use("/api", savedSearchesRouter);
 app.use("/api", watchlistRouter);
+app.use("/api", profileRouter);
+app.use("/api", scoringRouter);
+app.use("/api", answerBankRouter);
 
 // Serve the built SPA in production. In dev, Vite serves it and proxies /api.
 if (isProd) {

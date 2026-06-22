@@ -5,14 +5,23 @@ import { jobs, applications } from "../db/schema.ts";
 import { refresh } from "../services/refresh.ts";
 import { searchJobs } from "../services/search.ts";
 import { connectors } from "../connectors/registry.ts";
+import { getMatchesFor, getMatch } from "../services/scoring.ts";
+import { llmStatus } from "../services/llm/index.ts";
 
 export const jobsRouter = Router();
 
 // GET /api/search — filtered, paginated job list. Cross-source duplicates are
 // collapsed into one entry (with a `sources` array) by the search service.
+// Cached match scores are attached read-time via a separate query (no LLM call,
+// preserving the collapse invariant — search itself is untouched).
 jobsRouter.get("/search", (req, res) => {
   const { db } = getDb();
-  res.json(searchJobs(db, req.query as Record<string, unknown>));
+  const result = searchJobs(db, req.query as Record<string, unknown>);
+  const matches = getMatchesFor(db, result.jobs.map((j) => j.id));
+  res.json({
+    ...result,
+    jobs: result.jobs.map((j) => ({ ...j, match: matches.get(j.id) ?? null })),
+  });
 });
 
 // GET /api/meta — facets to populate filter controls, reflecting real data.
@@ -49,6 +58,7 @@ jobsRouter.get("/meta", (_req, res) => {
     employmentTypes,
     tags,
     registry: connectors.map((c) => ({ name: c.name, label: c.label, enabled: c.enabled() })),
+    llm: llmStatus(),
   });
 });
 
@@ -69,7 +79,11 @@ jobsRouter.get("/jobs/:id", (req, res) => {
     .from(applications)
     .where(eq(applications.jobId, id))
     .get();
-  res.json({ job: { ...job, sources }, application: application ?? null });
+  res.json({
+    job: { ...job, sources },
+    application: application ?? null,
+    match: getMatch(db, id),
+  });
 });
 
 // POST /api/refresh — pull all enabled sources now.
