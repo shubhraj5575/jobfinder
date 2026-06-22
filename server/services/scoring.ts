@@ -1,0 +1,203 @@
+import { createHash } from "node:crypto";
+import { eq, inArray } from "drizzle-orm";
+import type { DbHandle } from "../db/index.ts";
+import { jobs, resumeProfile, jobMatches, type JobMatch, type MatchDimensions } from "../db/schema.ts";
+import { getProvider, type LlmProvider } from "./llm/index.ts";
+
+export const SCORE_BATCH_MAX = Number(process.env.SCORE_BATCH_MAX) > 0
+  ? Number(process.env.SCORE_BATCH_MAX)
+  : 10;
+
+const MAX_TOKENS = Number(process.env.SCORE_MAX_TOKENS) > 0
+  ? Number(process.env.SCORE_MAX_TOKENS)
+  : 1024;
+
+const ARCHETYPES = ["ai_pm", "pm_apm", "ai_engineer", "business_data_analyst"] as const;
+
+function sha(s: string): string {
+  return createHash("sha256").update(s).digest("hex");
+}
+
+/** Hash of the job fields that affect a score — a re-fetch that changes the JD
+ *  changes this and forces exactly one re-score. */
+function jobHashOf(j: { title: string; company: string; location: string | null; description: string | null }): string {
+  return sha([j.title, j.company, j.location ?? "", j.description ?? ""].join(""));
+}
+
+function profileHashOf(profile: unknown): string {
+  return sha(JSON.stringify(profile ?? null));
+}
+
+function clampScore(n: unknown): number {
+  const v = Math.round(Number(n));
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(100, v));
+}
+
+/** Parse the model's JSON, tolerating ```json fences and surrounding prose. */
+function parseScore(text: string): {
+  score: number;
+  archetype: string | null;
+  rationale: string | null;
+  dimensions: MatchDimensions | null;
+} {
+  let raw = text.trim();
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) raw = fence[1].trim();
+  else {
+    const first = raw.indexOf("{");
+    const last = raw.lastIndexOf("}");
+    if (first >= 0 && last > first) raw = raw.slice(first, last + 1);
+  }
+  const obj = JSON.parse(raw);
+  const archetype = typeof obj.archetype === "string" && ARCHETYPES.includes(obj.archetype)
+    ? obj.archetype
+    : null;
+  return {
+    score: clampScore(obj.score),
+    archetype,
+    rationale: typeof obj.rationale === "string" ? obj.rationale : null,
+    dimensions: obj.dimensions && typeof obj.dimensions === "object" ? (obj.dimensions as MatchDimensions) : null,
+  };
+}
+
+function truncate(s: string | null | undefined, n: number): string {
+  if (!s) return "";
+  return s.length > n ? s.slice(0, n) + "…" : s;
+}
+
+/** career-ops A–F condensed into a single JSON-returning prompt. */
+function buildPrompt(
+  job: { title: string; company: string; location: string | null; description: string | null },
+  profile: unknown
+): string {
+  return [
+    "You are a strict technical recruiter. Score how well the CANDIDATE matches the JOB.",
+    "Return ONLY compact JSON, no prose, with this exact shape:",
+    `{"score": <0-100 integer>, "archetype": <one of ${ARCHETYPES.join("|")}>,`,
+    `"rationale": <one sentence>, "dimensions": {`,
+    `"skills":{"score":0-100,"note":""},"seniority":{"score":0-100,"note":""},`,
+    `"domain":{"score":0-100,"note":""},"location":{"score":0-100,"note":""}}}`,
+    "Scoring guide (A=90+ exceptional fit, B=75-89 strong, C=60-74 partial, D=40-59 weak, F=<40 poor).",
+    "`archetype` is the candidate role this job best fits.",
+    "",
+    "CANDIDATE PROFILE (JSON):",
+    truncate(JSON.stringify(profile), 6000),
+    "",
+    "JOB:",
+    `Title: ${job.title}`,
+    `Company: ${job.company}`,
+    `Location: ${job.location ?? "unspecified"}`,
+    `Description: ${truncate(job.description, 6000)}`,
+  ].join("\n");
+}
+
+function readProfile(db: DbHandle): unknown | null {
+  const row = db.select().from(resumeProfile).limit(1).get();
+  if (!row || row.profile == null) return null;
+  return row.profile;
+}
+
+export interface ScoreOpts {
+  /** Inject a provider; pass null to force the no-op path. Omit to use getProvider(). */
+  provider?: LlmProvider | null;
+  /** Re-score even on a cache hit. */
+  force?: boolean;
+}
+
+/**
+ * Score one job against the resume profile, with a (jobId, jobHash, profileHash)
+ * cache. No-ops (returns null) when the job/profile/provider is missing. On a
+ * cache hit it returns the stored row WITHOUT calling the LLM.
+ */
+export async function scoreJob(
+  db: DbHandle,
+  jobId: number,
+  opts: ScoreOpts = {}
+): Promise<JobMatch | null> {
+  const provider = opts.provider !== undefined ? opts.provider : getProvider();
+  if (!provider) return null;
+
+  const job = db.select().from(jobs).where(eq(jobs.id, jobId)).get();
+  if (!job) return null;
+
+  const profile = readProfile(db);
+  if (profile == null) return null;
+
+  const jobHash = jobHashOf(job);
+  const profileHash = profileHashOf(profile);
+
+  const existing = db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get();
+  if (
+    !opts.force &&
+    existing &&
+    existing.jobHash === jobHash &&
+    existing.profileHash === profileHash
+  ) {
+    return existing; // cache hit — no LLM call
+  }
+
+  const text = await provider.complete(buildPrompt(job, profile), {
+    responseJson: true,
+    maxTokens: MAX_TOKENS,
+  });
+  const parsed = parseScore(text);
+  const now = new Date().toISOString();
+
+  db.insert(jobMatches)
+    .values({
+      jobId,
+      matchScore: parsed.score,
+      archetype: parsed.archetype,
+      rationale: parsed.rationale,
+      dimensions: parsed.dimensions,
+      jobHash,
+      profileHash,
+      provider: provider.name,
+      createdAt: now,
+    })
+    .onConflictDoUpdate({
+      target: jobMatches.jobId,
+      set: {
+        matchScore: parsed.score,
+        archetype: parsed.archetype,
+        rationale: parsed.rationale,
+        dimensions: parsed.dimensions,
+        jobHash,
+        profileHash,
+        provider: provider.name,
+        createdAt: now,
+      },
+    })
+    .run();
+
+  return db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get() ?? null;
+}
+
+/** Score up to SCORE_BATCH_MAX jobs (sequential — gentle on free-tier limits). */
+export async function scoreTopN(
+  db: DbHandle,
+  jobIds: number[],
+  opts: ScoreOpts = {}
+): Promise<JobMatch[]> {
+  const out: JobMatch[] = [];
+  for (const id of jobIds.slice(0, SCORE_BATCH_MAX)) {
+    const m = await scoreJob(db, id, opts);
+    if (m) out.push(m);
+  }
+  return out;
+}
+
+/** Cached matches for a set of jobIds (no LLM). Used to attach scores to search. */
+export function getMatchesFor(db: DbHandle, jobIds: number[]): Map<number, JobMatch> {
+  const map = new Map<number, JobMatch>();
+  if (!jobIds.length) return map;
+  const rows = db.select().from(jobMatches).where(inArray(jobMatches.jobId, jobIds)).all();
+  for (const r of rows) map.set(r.jobId, r);
+  return map;
+}
+
+/** Single cached match (no LLM). */
+export function getMatch(db: DbHandle, jobId: number): JobMatch | null {
+  return db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get() ?? null;
+}
