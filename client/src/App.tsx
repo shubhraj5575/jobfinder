@@ -1,0 +1,343 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import {
+  EMPTY_FILTERS,
+  type ApplicationStatus,
+  type ApplicationWithJob,
+  type Filters,
+  type Job,
+  type Meta,
+  type RefreshResult,
+  type SavedSearch,
+  type Stats,
+} from "./types";
+import FiltersPanel from "./components/Filters";
+import JobList from "./components/JobList";
+import JobDrawer from "./components/JobDrawer";
+import Board from "./components/Board";
+import StatsPanel from "./components/Stats";
+import Companies from "./components/Companies";
+
+type View = "search" | "board" | "stats" | "companies";
+
+export default function App() {
+  const [view, setView] = useState<View>("search");
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [meta, setMeta] = useState<Meta | null>(null);
+  const [applications, setApplications] = useState<ApplicationWithJob[]>([]);
+  const [savedSearches, setSavedSearches] = useState<SavedSearch[]>([]);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [selected, setSelected] = useState<Job | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const trackedJobIds = useMemo(
+    () => new Set(applications.map((a) => a.jobId)),
+    [applications]
+  );
+
+  const loadMeta = useCallback(() => api.meta().then(setMeta).catch(() => {}), []);
+  const loadApplications = useCallback(
+    () => api.applications().then(setApplications).catch(() => {}),
+    []
+  );
+  const loadSaved = useCallback(
+    () => api.savedSearches().then(setSavedSearches).catch(() => {}),
+    []
+  );
+  const loadStats = useCallback(() => api.stats().then(setStats).catch(() => {}), []);
+
+  // Initial load.
+  useEffect(() => {
+    loadMeta();
+    loadApplications();
+    loadSaved();
+  }, [loadMeta, loadApplications, loadSaved]);
+
+  // Debounced search whenever filters change.
+  useEffect(() => {
+    setLoading(true);
+    const t = setTimeout(() => {
+      api
+        .search(filters)
+        .then((r) => {
+          setJobs(r.jobs);
+          setTotal(r.total);
+        })
+        .finally(() => setLoading(false));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [filters]);
+
+  useEffect(() => {
+    if (view === "stats") loadStats();
+    if (view === "board") loadApplications();
+  }, [view, loadStats, loadApplications]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const patchFilters = (patch: Partial<Filters>) =>
+    setFilters((f) => ({ ...f, ...patch }));
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const r: RefreshResult = await api.refresh();
+      const summary = r.sources
+        .map((s) => `${s.label}: ${s.status === "ok" ? `${s.count}` : s.status}`)
+        .join("  ·  ");
+      showToast(`Refreshed — ${summary}`);
+      await Promise.all([loadMeta(), loadApplications()]);
+      const res = await api.search(filters);
+      setJobs(res.jobs);
+      setTotal(res.total);
+    } catch (e) {
+      showToast(`Refresh failed: ${(e as Error).message}`);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleTrack = async (job: Job) => {
+    await api.track(job.id);
+    await loadApplications();
+  };
+
+  const handleStatusChange = async (appId: number, status: ApplicationStatus) => {
+    // optimistic
+    setApplications((apps) =>
+      apps.map((a) => (a.id === appId ? { ...a, status } : a))
+    );
+    await api.updateApplication(appId, { status });
+    loadApplications();
+    if (view === "stats") loadStats();
+  };
+
+  const handleDrawerStatus = async (status: ApplicationStatus) => {
+    const app = applications.find((a) => a.jobId === selected?.id);
+    if (app) await handleStatusChange(app.id, status);
+  };
+
+  const handleDelete = async (appId: number) => {
+    setApplications((apps) => apps.filter((a) => a.id !== appId));
+    await api.deleteApplication(appId);
+    loadApplications();
+  };
+
+  const handleSaveSearch = async () => {
+    const name = prompt("Name this search:");
+    if (!name) return;
+    await api.saveSearch(name, filters);
+    loadSaved();
+  };
+
+  const selectedApp = useMemo(
+    () => applications.find((a) => a.jobId === selected?.id) ?? null,
+    [applications, selected]
+  );
+
+  const trackedCount = applications.length;
+
+  return (
+    <div className="flex h-full flex-col">
+      <Header
+        view={view}
+        setView={setView}
+        keyword={filters.q}
+        onKeyword={(q) => patchFilters({ q })}
+        onRefresh={handleRefresh}
+        refreshing={refreshing}
+        registry={meta?.registry ?? []}
+        trackedCount={trackedCount}
+      />
+
+      <div className="flex min-h-0 flex-1">
+        {view === "search" && (
+          <FiltersPanel
+            meta={meta}
+            filters={filters}
+            onChange={patchFilters}
+            onReset={() => setFilters(EMPTY_FILTERS)}
+          />
+        )}
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          {view === "search" && (
+            <>
+              <SavedSearchBar
+                saved={savedSearches}
+                onApply={(q) => setFilters({ ...EMPTY_FILTERS, ...q })}
+                onSave={handleSaveSearch}
+                onDelete={async (id) => {
+                  await api.deleteSavedSearch(id);
+                  loadSaved();
+                }}
+              />
+              <JobList
+                jobs={jobs}
+                total={total}
+                loading={loading}
+                trackedJobIds={trackedJobIds}
+                selectedId={selected?.id ?? null}
+                onSelect={setSelected}
+                onTrack={handleTrack}
+              />
+            </>
+          )}
+          {view === "board" && (
+            <Board
+              applications={applications}
+              onMove={handleStatusChange}
+              onSelect={setSelected}
+              onDelete={handleDelete}
+            />
+          )}
+          {view === "stats" && <StatsPanel stats={stats} />}
+          {view === "companies" && (
+            <Companies onChanged={loadMeta} showToast={showToast} />
+          )}
+        </main>
+      </div>
+
+      <JobDrawer
+        job={selected}
+        application={selectedApp}
+        onClose={() => setSelected(null)}
+        onTrack={handleTrack}
+        onStatusChange={handleDrawerStatus}
+      />
+
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm text-white shadow-lg">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Header({
+  view,
+  setView,
+  keyword,
+  onKeyword,
+  onRefresh,
+  refreshing,
+  registry,
+  trackedCount,
+}: {
+  view: View;
+  setView: (v: View) => void;
+  keyword: string;
+  onKeyword: (q: string) => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+  registry: Meta["registry"];
+  trackedCount: number;
+}) {
+  const tabs: { key: View; label: string }[] = [
+    { key: "search", label: "Search" },
+    { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}` },
+    { key: "stats", label: "Stats" },
+    { key: "companies", label: "Companies" },
+  ];
+  return (
+    <header className="flex items-center gap-4 border-b border-slate-200 bg-white px-5 py-3">
+      <div className="flex items-center gap-2">
+        <span className="text-lg font-bold text-slate-900">Job&nbsp;Finder</span>
+      </div>
+
+      <nav className="flex gap-1 rounded-lg bg-slate-100 p-0.5">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setView(t.key)}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium ${
+              view === t.key ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {view === "search" && (
+        <input
+          type="search"
+          value={keyword}
+          onChange={(e) => onKeyword(e.target.value)}
+          placeholder="Search title, company, description…"
+          className="mx-2 flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
+        />
+      )}
+      <div className="ml-auto flex items-center gap-3">
+        <div className="hidden items-center gap-1.5 text-xs text-slate-400 sm:flex">
+          {registry.map((r) => (
+            <span
+              key={r.name}
+              title={r.enabled ? "active" : "needs API key"}
+              className={`inline-block h-2 w-2 rounded-full ${
+                r.enabled ? "bg-emerald-400" : "bg-slate-300"
+              }`}
+            />
+          ))}
+        </div>
+        <button
+          onClick={onRefresh}
+          disabled={refreshing}
+          className="rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60"
+        >
+          {refreshing ? "Refreshing…" : "↻ Refresh"}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function SavedSearchBar({
+  saved,
+  onApply,
+  onSave,
+  onDelete,
+}: {
+  saved: SavedSearch[];
+  onApply: (q: Partial<Filters>) => void;
+  onSave: () => void;
+  onDelete: (id: number) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2">
+      <span className="text-xs font-medium text-slate-400">Saved:</span>
+      {saved.length === 0 && <span className="text-xs text-slate-400">none yet</span>}
+      {saved.map((s) => (
+        <span
+          key={s.id}
+          className="group inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600"
+        >
+          <button onClick={() => onApply(s.query)} className="hover:text-slate-900">
+            {s.name}
+          </button>
+          <button
+            onClick={() => onDelete(s.id)}
+            className="text-slate-300 hover:text-red-500"
+            aria-label="Delete saved search"
+          >
+            ✕
+          </button>
+        </span>
+      ))}
+      <button
+        onClick={onSave}
+        className="ml-auto rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-white"
+      >
+        + Save current
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,102 @@
+import { useState } from "react";
+import type { ApplicationStatus, ApplicationWithJob, Job } from "../types";
+import { STATUSES } from "../types";
+import { SOURCE_LABELS, timeAgo } from "../lib/format";
+
+interface Props {
+  applications: ApplicationWithJob[];
+  onMove: (appId: number, status: ApplicationStatus) => void;
+  onSelect: (job: Job) => void;
+  onDelete: (appId: number) => void;
+}
+
+const COLUMN_ACCENT: Record<ApplicationStatus, string> = {
+  Saved: "border-t-slate-400",
+  Applied: "border-t-blue-500",
+  Interviewing: "border-t-violet-500",
+  Offer: "border-t-emerald-500",
+  Rejected: "border-t-red-500",
+};
+
+export default function Board({ applications, onMove, onSelect, onDelete }: Props) {
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [overCol, setOverCol] = useState<ApplicationStatus | null>(null);
+
+  const byStatus = (s: ApplicationStatus) => applications.filter((a) => a.status === s);
+
+  return (
+    <div className="flex-1 overflow-x-auto p-4">
+      <div className="flex gap-3 min-w-max h-full">
+        {STATUSES.map((status) => {
+          const cards = byStatus(status);
+          return (
+            <div
+              key={status}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setOverCol(status);
+              }}
+              onDragLeave={() => setOverCol((c) => (c === status ? null : c))}
+              onDrop={() => {
+                if (dragId != null) onMove(dragId, status);
+                setDragId(null);
+                setOverCol(null);
+              }}
+              className={`flex w-72 flex-col rounded-xl border-t-4 bg-slate-100/70 ${COLUMN_ACCENT[status]} ${
+                overCol === status ? "ring-2 ring-blue-300" : ""
+              }`}
+            >
+              <div className="flex items-center justify-between px-3 py-2.5">
+                <span className="text-sm font-semibold text-slate-700">{status}</span>
+                <span className="rounded-full bg-white px-2 py-0.5 text-xs text-slate-500">
+                  {cards.length}
+                </span>
+              </div>
+
+              <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-3">
+                {cards.map((app) => (
+                  <div
+                    key={app.id}
+                    draggable
+                    onDragStart={() => setDragId(app.id)}
+                    onDragEnd={() => setDragId(null)}
+                    onClick={() => onSelect(app.job)}
+                    className={`group cursor-grab rounded-lg border border-slate-200 bg-white p-3 shadow-sm active:cursor-grabbing ${
+                      dragId === app.id ? "opacity-50" : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-medium text-slate-800 line-clamp-2">
+                        {app.job.title}
+                      </p>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDelete(app.id);
+                        }}
+                        className="text-slate-300 opacity-0 transition group-hover:opacity-100 hover:text-red-500"
+                        aria-label="Remove"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500 truncate">{app.job.company}</p>
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <span>{SOURCE_LABELS[app.job.source] ?? app.job.source}</span>
+                      {app.appliedAt && <span>· applied {timeAgo(app.appliedAt)}</span>}
+                    </div>
+                  </div>
+                ))}
+                {cards.length === 0 && (
+                  <div className="rounded-lg border border-dashed border-slate-300 py-6 text-center text-xs text-slate-400">
+                    Drop here
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

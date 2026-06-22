@@ -1,0 +1,116 @@
+import { sqliteTable, text, integer, uniqueIndex, index } from "drizzle-orm/sqlite-core";
+
+/**
+ * Unified job listing. One row per (source, dedup_key); re-fetches upsert on
+ * dedup_key so refresh is idempotent. dedup_key is per-source by design
+ * (includes the source's URL host), so the same posting on two sources is two
+ * rows — that's intentional v1 behaviour, not a dedup bug.
+ */
+export const jobs = sqliteTable(
+  "jobs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    source: text("source").notNull(),
+    sourceId: text("source_id").notNull(),
+    title: text("title").notNull(),
+    company: text("company").notNull(),
+    location: text("location"),
+    remote: integer("remote", { mode: "boolean" }).notNull().default(false),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default([]),
+    category: text("category"),
+    employmentType: text("employment_type"),
+    salaryMin: integer("salary_min"),
+    salaryMax: integer("salary_max"),
+    salaryCurrency: text("salary_currency"),
+    // Raw salary string when a source provides free-text salary (Remotive does).
+    // We store it as-is and do NOT parse into min/max for v1.
+    salaryRaw: text("salary_raw"),
+    url: text("url").notNull(),
+    description: text("description"),
+    postedAt: text("posted_at"),
+    fetchedAt: text("fetched_at").notNull(),
+    dedupKey: text("dedup_key").notNull(),
+    // Cross-source collapse key (normalized company + title, no url host). NON-unique:
+    // the same posting on two sources shares a merge_key but stays two rows. Nullable
+    // so older rows / partial writes degrade gracefully (see migrate()).
+    mergeKey: text("merge_key"),
+  },
+  (t) => ({
+    dedupKeyIdx: uniqueIndex("jobs_dedup_key_idx").on(t.dedupKey),
+    sourceIdx: index("jobs_source_idx").on(t.source),
+    postedAtIdx: index("jobs_posted_at_idx").on(t.postedAt),
+    mergeKeyIdx: index("jobs_merge_key_idx").on(t.mergeKey),
+  })
+);
+
+export const APPLICATION_STATUSES = [
+  "Saved",
+  "Applied",
+  "Interviewing",
+  "Offer",
+  "Rejected",
+] as const;
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+
+/** Tracking row for a job the user is pursuing (the Kanban card). */
+export const applications = sqliteTable(
+  "applications",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    jobId: integer("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    status: text("status").$type<ApplicationStatus>().notNull().default("Saved"),
+    notes: text("notes"),
+    appliedAt: text("applied_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    tailoredDocId: integer("tailored_doc_id"),
+  },
+  (t) => ({
+    jobIdx: uniqueIndex("applications_job_id_idx").on(t.jobId),
+    statusIdx: index("applications_status_idx").on(t.status),
+  })
+);
+
+/** A persisted search (keywords + filters) the user can re-run. */
+export const savedSearches = sqliteTable("saved_searches", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  query: text("query", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+/** v3: companies to fetch directly from Greenhouse/Lever/Ashby boards. */
+export const watchlistCompanies = sqliteTable("watchlist_companies", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  boardType: text("board_type").$type<"greenhouse" | "lever" | "ashby">().notNull(),
+  slug: text("slug").notNull(),
+  label: text("label"),
+});
+
+/** v2: the parsed master resume. Single row expected. */
+export const resumeProfile = sqliteTable("resume_profile", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profile: text("profile", { mode: "json" }).$type<Record<string, unknown>>(),
+  filePath: text("file_path"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/** v2: per-job tailored resume + cover letter output. */
+export const tailoredDocs = sqliteTable("tailored_docs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  jobId: integer("job_id")
+    .notNull()
+    .references(() => jobs.id, { onDelete: "cascade" }),
+  resumeMarkdown: text("resume_markdown"),
+  coverLetterMarkdown: text("cover_letter_markdown"),
+  matchScore: integer("match_score"),
+  createdAt: text("created_at").notNull(),
+});
+
+export type Job = typeof jobs.$inferSelect;
+export type NewJob = typeof jobs.$inferInsert;
+export type Application = typeof applications.$inferSelect;
+export type SavedSearch = typeof savedSearches.$inferSelect;

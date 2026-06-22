@@ -1,0 +1,125 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { createDb, type DbBundle } from "../db/index.ts";
+import { jobs } from "../db/schema.ts";
+import { refresh } from "./refresh.ts";
+import type { Connector, NormalizedJob } from "../connectors/types.ts";
+
+function job(over: Partial<NormalizedJob> = {}): NormalizedJob {
+  return {
+    source: "fake",
+    sourceId: "1",
+    title: "Engineer",
+    company: "Acme",
+    location: "Worldwide",
+    remote: true,
+    tags: [],
+    category: null,
+    employmentType: "full_time",
+    salaryMin: null,
+    salaryMax: null,
+    salaryCurrency: null,
+    salaryRaw: null,
+    url: "https://remotive.com/x",
+    description: "<p>hi</p>",
+    postedAt: "2026-06-01T00:00:00.000Z",
+    ...over,
+  };
+}
+
+function fakeConnector(name: string, jobsOut: NormalizedJob[]): Connector {
+  return { name, label: name, enabled: () => true, fetch: async () => jobsOut };
+}
+
+let bundle: DbBundle;
+beforeEach(() => {
+  bundle = createDb(":memory:");
+});
+
+function rowCount() {
+  return bundle.db.select().from(jobs).all().length;
+}
+
+describe("refresh", () => {
+  it("inserts normalized jobs and reports per-source counts", async () => {
+    const c = fakeConnector("fake", [
+      job({ sourceId: "1", url: "https://remotive.com/a" }),
+      job({ sourceId: "2", title: "Designer", url: "https://remotive.com/b" }),
+    ]);
+    const result = await refresh(bundle.db, { connectors: [c] });
+    expect(rowCount()).toBe(2);
+    expect(result.sources[0]).toMatchObject({ source: "fake", status: "ok", count: 2 });
+  });
+
+  it("is idempotent: running twice keeps the row count stable", async () => {
+    const c = fakeConnector("fake", [
+      job({ sourceId: "1", url: "https://remotive.com/a" }),
+      job({ sourceId: "2", title: "Designer", url: "https://remotive.com/b" }),
+    ]);
+    await refresh(bundle.db, { connectors: [c] });
+    await refresh(bundle.db, { connectors: [c] });
+    expect(rowCount()).toBe(2);
+  });
+
+  it("updates fetched_at (and mutable fields) on re-fetch instead of duplicating", async () => {
+    const c1 = fakeConnector("fake", [job({ description: "<p>old</p>" })]);
+    await refresh(bundle.db, { connectors: [c1], now: () => "2026-06-01T00:00:00.000Z" });
+
+    const c2 = fakeConnector("fake", [job({ description: "<p>new</p>" })]);
+    await refresh(bundle.db, { connectors: [c2], now: () => "2026-06-02T00:00:00.000Z" });
+
+    const rows = bundle.db.select().from(jobs).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].description).toBe("<p>new</p>");
+    expect(rows[0].fetchedAt).toBe("2026-06-02T00:00:00.000Z");
+  });
+
+  it("keeps the same posting from two sources as two rows (per-source dedup)", async () => {
+    const remotive = fakeConnector("remotive", [
+      job({ source: "remotive", url: "https://remotive.com/x" }),
+    ]);
+    const arbeitnow = fakeConnector("arbeitnow", [
+      job({ source: "arbeitnow", url: "https://www.arbeitnow.com/x" }),
+    ]);
+    await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
+    expect(rowCount()).toBe(2);
+  });
+
+  it("collapses duplicate dedup keys within a single fetch", async () => {
+    const c = fakeConnector("fake", [
+      job({ sourceId: "1", url: "https://remotive.com/a" }),
+      job({ sourceId: "1", url: "https://remotive.com/a" }),
+    ]);
+    await refresh(bundle.db, { connectors: [c] });
+    expect(rowCount()).toBe(1);
+  });
+
+  it("records a disabled connector as skipped", async () => {
+    const disabled: Connector = {
+      name: "adzuna",
+      label: "Adzuna",
+      enabled: () => false,
+      fetch: async () => [job()],
+    };
+    const result = await refresh(bundle.db, { connectors: [disabled] });
+    expect(rowCount()).toBe(0);
+    expect(result.sources[0]).toMatchObject({ source: "adzuna", status: "skipped", count: 0 });
+  });
+
+  it("one failing source does not abort the others", async () => {
+    const bad: Connector = {
+      name: "bad",
+      label: "Bad",
+      enabled: () => true,
+      fetch: async () => {
+        throw new Error("network down");
+      },
+    };
+    const good = fakeConnector("good", [job({ url: "https://remotive.com/a" })]);
+    const result = await refresh(bundle.db, { connectors: [bad, good] });
+    expect(rowCount()).toBe(1);
+    const byName = Object.fromEntries(result.sources.map((s) => [s.source, s]));
+    expect(byName.bad.status).toBe("error");
+    expect(byName.bad.error).toContain("network down");
+    expect(byName.good.status).toBe("ok");
+  });
+});
