@@ -182,8 +182,14 @@ export async function scoreTopN(
 ): Promise<JobMatch[]> {
   const out: JobMatch[] = [];
   for (const id of jobIds.slice(0, SCORE_BATCH_MAX)) {
-    const m = await scoreJob(db, id, opts);
-    if (m) out.push(m);
+    // Isolate each job: a rate-limit (429) or unparseable response on one job
+    // is logged and skipped, not fatal to the whole batch.
+    try {
+      const m = await scoreJob(db, id, opts);
+      if (m) out.push(m);
+    } catch (e) {
+      console.error(`[scoring] job ${id} failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   return out;
 }
