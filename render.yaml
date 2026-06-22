@@ -1,32 +1,35 @@
-# Render Blueprint — deploys Job Finder as a single web service with a
-# persistent disk for the SQLite DB. Connect this repo in the Render dashboard
-# (New → Blueprint) and it reads this file. Set the secret env vars (marked
-# sync:false) in the dashboard after the service is created.
+# Render Blueprint — deploys Job Finder as a single Node web service.
+# Connect this repo in the Render dashboard (New → Blueprint).
+#
+# FREE TIER (as configured): runs fully, but the filesystem is EPHEMERAL — the
+# SQLite DB (jobs, profile, scores) resets on each deploy / restart / ~15-min
+# idle spin-down. Fine for trying it out; just hit ↻ Refresh after a cold start.
+#
+# PERSISTENT (recommended for real use): upgrade `plan` to `starter` (~$7/mo),
+# then uncomment the `disk:` block and the JOBFINDER_DB env var below — the DB
+# then survives restarts. Free tier rejects disks, which is why they're off here.
 services:
   - type: web
     name: jobfinder
     runtime: node
-    plan: free # a paid plan keeps it always-on; free spins down when idle
-    # Build needs devDeps (vite/tailwind); --include=dev overrides Render's
-    # production NODE_ENV during install. Runtime needs only deps (tsx is one).
+    plan: free
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
-    # Persistent disk so the SQLite DB (jobs, tracking, profile, scores) survives
-    # restarts and redeploys. JOBFINDER_DB points the app at it.
-    disk:
-      name: jobfinder-data
-      mountPath: /var/data
-      sizeGB: 1
+    # --- Persistence (paid plans only) — uncomment to enable: ---
+    # disk:
+    #   name: jobfinder-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
-      - key: JOBFINDER_DB
-        value: /var/data/jobfinder.db
+      # Uncomment together with the disk above (paid plans) for a persistent DB:
+      # - key: JOBFINDER_DB
+      #   value: /var/data/jobfinder.db
       # --- Set these in the Render dashboard (Environment tab) ---
       - key: GEMINI_API_KEY # enables AI scoring + tailoring; omit to run without AI
         sync: false
-      # Optional alternative providers / overrides:
       - key: LLM_PROVIDER
         sync: false
       - key: GEMINI_MODEL

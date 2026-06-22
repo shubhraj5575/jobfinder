@@ -57,12 +57,17 @@ Render Blueprint.
 1. Push to GitHub (already done).
 2. Render dashboard → **New → Blueprint** → connect this repo. Render reads
    `render.yaml`: builds with `npm ci --include=dev && npm run build`, starts with
-   `npm start`, mounts a 1 GB disk at `/var/data`, and points `JOBFINDER_DB` there.
+   `npm start`.
 3. In the service's **Environment** tab, add `GEMINI_API_KEY` (and optionally
    `LLM_PROVIDER` / `GEMINI_MODEL` / `OPENROUTER_API_KEY`). Without a key the app
    still runs — AI features just stay hidden.
-4. First load shows **0 jobs** (fresh disk) — click **↻ Refresh** to pull the
-   keyless worldwide-remote sources. Set a cron later to keep it fresh.
+4. First load shows **0 jobs** — click **↻ Refresh** to pull the keyless
+   worldwide-remote sources.
+
+**Persistence:** the free plan has an *ephemeral* filesystem (the SQLite DB resets
+on restart / ~15-min idle spin-down — re-Refresh after a cold start). For a DB that
+survives restarts, upgrade `plan` to `starter` in `render.yaml` and uncomment the
+`disk:` block + `JOBFINDER_DB` env var (free tier rejects disks).
 
 > JobSpy scraping (Indeed/Naukri/…) needs Python + `python-jobspy` on the host, so
 > it stays dormant on a plain Node deploy — the keyless sources + watchlist + AI all
