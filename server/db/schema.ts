@@ -166,3 +166,4 @@ export type Application = typeof applications.$inferSelect;
 export type SavedSearch = typeof savedSearches.$inferSelect;
 export type JobMatch = typeof jobMatches.$inferSelect;
 export type AnswerBankRow = typeof answerBank.$inferSelect;
+export type TailoredDoc = typeof tailoredDocs.$inferSelect;
