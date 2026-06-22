@@ -26,7 +26,11 @@
     "fast-xml-parser": "^5.9.3",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
+    "tsx": "^4.22.4",
     "zod": "^4.4.3"
+  },
+  "engines": {
+    "node": "22.x"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
@@ -40,7 +44,6 @@
     "concurrently": "^10.0.3",
     "postcss": "^8.5.15",
     "tailwindcss": "^3.4.19",
-    "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "vite": "^8.0.16",
     "vitest": "^4.1.9"

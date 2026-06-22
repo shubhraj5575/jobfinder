@@ -47,6 +47,27 @@ npm run build      # builds the SPA into dist-client/
 npm start          # Express serves the SPA + API on PORT (default 8787)
 ```
 
+## Deploy (Render)
+
+This app is a single long-running Node server with an on-disk SQLite database, so
+it needs a host with a **persistent disk** — not a serverless platform like Vercel
+(where the DB would reset every request). [`render.yaml`](render.yaml) is a ready
+Render Blueprint.
+
+1. Push to GitHub (already done).
+2. Render dashboard → **New → Blueprint** → connect this repo. Render reads
+   `render.yaml`: builds with `npm ci --include=dev && npm run build`, starts with
+   `npm start`, mounts a 1 GB disk at `/var/data`, and points `JOBFINDER_DB` there.
+3. In the service's **Environment** tab, add `GEMINI_API_KEY` (and optionally
+   `LLM_PROVIDER` / `GEMINI_MODEL` / `OPENROUTER_API_KEY`). Without a key the app
+   still runs — AI features just stay hidden.
+4. First load shows **0 jobs** (fresh disk) — click **↻ Refresh** to pull the
+   keyless worldwide-remote sources. Set a cron later to keep it fresh.
+
+> JobSpy scraping (Indeed/Naukri/…) needs Python + `python-jobspy` on the host, so
+> it stays dormant on a plain Node deploy — the keyless sources + watchlist + AI all
+> work. Other persistent-disk hosts (Railway, Fly.io) work the same way.
+
 ## Other commands
 
 ```bash
