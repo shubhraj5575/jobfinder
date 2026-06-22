@@ -51,8 +51,39 @@ npm start          # Express serves the SPA + API on PORT (default 8787)
 
 ```bash
 npm run fetch      # pull all sources once from the CLI (used by the v3 scheduler)
+npm run fetch:jobspy  # scrape the big boards (Indeed/Naukri/Google/…) — see below
 npm test           # run the unit tests (normalize, mappers, refresh idempotency)
 ```
+
+## Optional: JobSpy scraping (Indeed, Naukri, Google, LinkedIn, …)
+
+The keyless APIs skew remote/tech. To reach roles like **AI Product Manager** in
+**India**, the app can scrape the big boards via [JobSpy](https://github.com/cullenwatson/JobSpy)
+through a one-shot Python sidecar (`server/scrape.py`). It's **off until installed**:
+
+```bash
+python3 -m venv .venv
+./.venv/bin/pip install -r requirements.txt   # python-jobspy
+# Tell the app which interpreter has JobSpy (add to .env):
+echo "JOBSPY_PYTHON=$(pwd)/.venv/bin/python" >> .env
+npm run fetch:jobspy                           # scrape now
+```
+
+- **Edit the roles** you want in `server/connectors/jobspy.config.ts` (`TARGET_ROLES`).
+- **Defaults:** Indeed, Naukri and Google are on (India + remote slices). LinkedIn,
+  Glassdoor and ZipRecruiter are off — they rate-limit hard unproxied; enable via
+  `JOBSPY_*_ENABLED=1` (and ideally `JOBSPY_PROXIES`).
+- **Reality check (unproxied):** scraping gets blocked far faster than keyed APIs.
+  In testing, only **Indeed** returned results from a plain IP; Naukri answered
+  `406 recaptcha` and Google returned 0 rows. Those boards stay wired and activate
+  with a proxy or a different IP — until then they log a `[jobspy:<board>]` error
+  and contribute nothing. Each board is isolated; a blocked board never aborts the run.
+- **Cadence:** run `fetch:jobspy` on a **conservative, jittered** schedule (≈ daily),
+  separate from and less frequent than the fast keyless refresh. It never runs on the
+  UI refresh button.
+
+Each board is its own `source` (`indeed`, `naukri`, …), so cross-source dedup and the
+UI source filters work, and a posting found on two boards collapses to one card.
 
 ## How it works
 

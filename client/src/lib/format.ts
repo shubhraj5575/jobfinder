@@ -44,4 +44,11 @@ export const SOURCE_LABELS: Record<string, string> = {
   greenhouse: "Greenhouse",
   ashby: "Ashby",
   lever: "Lever",
+  // JobSpy multi-board scraper (one source per board)
+  indeed: "Indeed",
+  naukri: "Naukri",
+  google: "Google Jobs",
+  linkedin: "LinkedIn",
+  glassdoor: "Glassdoor",
+  zip_recruiter: "ZipRecruiter",
 };

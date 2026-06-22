@@ -1,0 +1,6 @@
+# Optional: powers the JobSpy multi-board scraper (server/scrape.py).
+# Install into a venv, then point JOBSPY_PYTHON at that interpreter:
+#   python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
+# The app runs fine without this — the JobSpy connectors stay dormant until
+# `import jobspy` succeeds (see server/connectors/jobspy.ts).
+python-jobspy==1.1.82

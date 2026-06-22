@@ -6,3 +6,4 @@ dist-client/
 .env
 .DS_Store
 data/
+.venv/
