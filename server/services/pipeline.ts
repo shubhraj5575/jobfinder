@@ -1,6 +1,8 @@
 import type { DbBundle } from "../db/index.ts";
 import { applications } from "../db/schema.ts";
 import { TARGET_ROLES } from "../connectors/jobspy.config.ts";
+import { jobSpyConnectors, jittered } from "../connectors/jobspy.ts";
+import { connectors as registryConnectors } from "../connectors/registry.ts";
 import type { Connector } from "../connectors/types.ts";
 import { refresh, type RefreshResult } from "./refresh.ts";
 import { scoreTopN, SCORE_BATCH_MAX } from "./scoring.ts";
@@ -69,6 +71,19 @@ export const AUTO_TAILOR_MAX = Number(process.env.AUTO_TAILOR_MAX) > 0
 /** Board hygiene: never dump more than this many auto-queued cards per run. */
 const AUTO_QUEUE_MAX = 10;
 
+/**
+ * The ⚡ pipeline's source list: the registry APIs plus any enabled JobSpy
+ * boards (jittered, same spacing as `npm run fetch:jobspy`). Scrapers run
+ * sequentially and add ~1–3 min per run; set PIPELINE_SCRAPE=0 to keep ⚡
+ * API-only. The fast ↻ /api/refresh and `npm run fetch` never include them.
+ * Env is read per call so the flag is testable and hot-swappable.
+ */
+function pipelineConnectors(): Connector[] {
+  const scrapeOff = /^(0|false|no|off)$/i.test(process.env.PIPELINE_SCRAPE ?? "");
+  if (scrapeOff) return registryConnectors;
+  return [...registryConnectors, ...jittered(jobSpyConnectors.filter((c) => c.enabled()))];
+}
+
 export interface PipelineOpts {
   /** Fetch all sources first (default true). false = score-only run. */
   refresh?: boolean;
@@ -87,14 +102,44 @@ export interface PipelineOpts {
 }
 
 /**
+ * Curated analyst-family net unioned into the selection patterns. The exact
+ * BA/DA/PA trio matched only ~15 titles in a 4.5k-job DB; these synonyms
+ * roughly triple the pool. Deliberately NOT bare "analyst" — that would drag
+ * in finance/security/legal analysts. Widening selection is safe because the
+ * eligibility screen + AI scorer still rank/filter: an off-target title
+ * scores low and is never auto-queued.
+ */
+export const ROLE_SYNONYMS: string[] = [
+  "business analyst",
+  "data analyst",
+  "product analyst",
+  "business data analyst",
+  "analytics",
+  "business intelligence",
+  "bi analyst",
+  "reporting analyst",
+  "insights analyst",
+  "operations analyst",
+  "data analytics",
+  "product owner",
+  "associate product manager",
+  "apm",
+];
+
+/**
  * Title patterns that define "one of my roles": the profile's targetRoles when
- * set (editable in the Profile tab — the single source of truth), else the
- * scraper's TARGET_ROLES. Matched with lower(title) LIKE '%…%' so
+ * set (editable in the Profile tab), else the scraper's TARGET_ROLES — always
+ * unioned with ROLE_SYNONYMS so adjacent titles ("Reporting Analyst",
+ * "BI Analyst") are selected too. Matched with lower(title) LIKE '%…%' so
  * "Junior Business Analyst" and "Business Data Analyst" count.
  */
 export function rolePatternsFrom(targetRoles?: string[]): string[] {
   const roles = targetRoles?.length ? targetRoles : TARGET_ROLES;
-  return [...new Set(roles.map((r) => r.toLowerCase().trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      [...roles, ...ROLE_SYNONYMS].map((r) => r.toLowerCase().trim()).filter(Boolean)
+    ),
+  ];
 }
 
 function freshStatus(): PipelineStatus {
@@ -275,7 +320,9 @@ export async function runPipeline(
 
   try {
     if (opts.refresh !== false) {
-      status.refresh = await refresh(bundle.db, { connectors: opts.connectors });
+      status.refresh = await refresh(bundle.db, {
+        connectors: opts.connectors ?? pipelineConnectors(),
+      });
     }
 
     status.stage = "score";

@@ -36,7 +36,10 @@ cp .env.example .env     # optional — the app runs fine with no keys
 
 `.env` is entirely optional. Keyless sources (Remotive, Arbeitnow) work out of the
 box. To enable the Adzuna aggregator, add a free `ADZUNA_APP_ID` / `ADZUNA_APP_KEY`
-from https://developer.adzuna.com.
+from https://developer.adzuna.com — Adzuna is searched **per target role**
+(`what=Business Analyst`, …) within `ADZUNA_COUNTRY` / `ADZUNA_WHERE` (default:
+India), so it contributes relevant analyst jobs with salary data, not just the
+newest 50 postings of any kind.
 
 ## Run (development)
 
@@ -113,7 +116,11 @@ npm run fetch:jobspy                           # scrape now
   and contribute nothing. Each board is isolated; a blocked board never aborts the run.
 - **Cadence:** run `fetch:jobspy` on a **conservative, jittered** schedule (≈ daily),
   separate from and less frequent than the fast keyless refresh. It never runs on the
-  UI refresh button.
+  fast **↻ Refresh** button.
+- **⚡ Pipeline runs scrape too:** once `JOBSPY_PYTHON` is set, the one-click
+  pipeline's refresh stage includes the enabled boards (jittered, sequential —
+  expect runs to take ~1–3 min longer). Set `PIPELINE_SCRAPE=0` to keep ⚡
+  API-only; the ↻ Refresh button and `npm run fetch` stay keyless/fast either way.
 
 Each board is its own `source` (`indeed`, `naukri`, …), so cross-source dedup and the
 UI source filters work, and a posting found on two boards collapses to one card.

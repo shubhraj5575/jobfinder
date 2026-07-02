@@ -263,9 +263,27 @@ export function makeJobSpyConnector(
 
 /**
  * Assembled JobSpy connectors — one per board. Intentionally NOT added to
- * `registry.ts`: scraping is slow/rate-limited and runs on its own conservative
- * cron (`npm run fetch:jobspy`), separate from the fast keyless refresh.
+ * `registry.ts`: scraping is slow/rate-limited, so it only runs on its own
+ * conservative cron (`npm run fetch:jobspy`) and inside the ⚡ pipeline
+ * (jittered, gated by PIPELINE_SCRAPE) — never on the fast ↻ refresh.
  */
 export const jobSpyConnectors: Connector[] = boards.map((b) =>
   makeJobSpyConnector(b, runtimeConfig, { runScrape: defaultRunScrape })
 );
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Wrap each board's `fetch` with a small random pre-delay. `refresh` runs
+ * connectors sequentially, so this spaces out subprocess spawns instead of
+ * firing every scraper back-to-back (which gets blocked faster).
+ */
+export function jittered(connectors: Connector[]): Connector[] {
+  return connectors.map((c) => ({
+    ...c,
+    fetch: async () => {
+      await sleep(1500 + Math.floor(Math.random() * 4000)); // 1.5–5.5s
+      return c.fetch();
+    },
+  }));
+}

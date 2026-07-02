@@ -1,8 +1,7 @@
 import "dotenv/config";
 import { initDb } from "../db/index.ts";
 import { refresh } from "../services/refresh.ts";
-import { jobSpyConnectors } from "../connectors/jobspy.ts";
-import type { Connector } from "../connectors/types.ts";
+import { jobSpyConnectors, jittered } from "../connectors/jobspy.ts";
 
 /**
  * Standalone JobSpy scrape, separate from `npm run fetch` (the fast keyless
@@ -15,22 +14,6 @@ import type { Connector } from "../connectors/types.ts";
  * JOBSPY_PYTHON pointing at that venv's interpreter. Disabled boards skip
  * cleanly; per-board errors are logged but never abort the run.
  */
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Wrap each board's `fetch` with a small random pre-delay. `refresh` runs
- * connectors sequentially, so this spaces out subprocess spawns instead of
- * firing every scraper back-to-back (which gets blocked faster).
- */
-function jittered(connectors: Connector[]): Connector[] {
-  return connectors.map((c) => ({
-    ...c,
-    fetch: async () => {
-      await sleep(1500 + Math.floor(Math.random() * 4000)); // 1.5–5.5s
-      return c.fetch();
-    },
-  }));
-}
 
 async function main() {
   const { db } = await initDb();

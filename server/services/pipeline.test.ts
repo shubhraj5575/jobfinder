@@ -4,6 +4,7 @@ import { jobs, jobMatches, applications, tailoredDocs, resumeProfile } from "../
 import {
   selectCandidates,
   rolePatternsFrom,
+  ROLE_SYNONYMS,
   runPipeline,
   getPipelineStatus,
   _resetPipelineForTests,
@@ -118,10 +119,22 @@ function normalized(over: Partial<NormalizedJob> = {}): NormalizedJob {
 }
 
 describe("rolePatternsFrom", () => {
-  it("prefers the profile's targetRoles and falls back to TARGET_ROLES", () => {
-    expect(rolePatternsFrom(["QA Engineer", "QA Engineer"])).toEqual(["qa engineer"]);
+  it("includes the profile's targetRoles (deduped) and falls back to TARGET_ROLES", () => {
+    const fromProfile = rolePatternsFrom(["QA Engineer", "QA Engineer"]);
+    expect(fromProfile.filter((p) => p === "qa engineer")).toEqual(["qa engineer"]);
     expect(rolePatternsFrom([])).toContain("business analyst");
     expect(rolePatternsFrom(undefined)).toContain("data analyst");
+  });
+
+  it("always unions in the analyst-family synonyms", () => {
+    for (const patterns of [rolePatternsFrom(), rolePatternsFrom(["QA Engineer"])]) {
+      expect(patterns).toContain("reporting analyst");
+      expect(patterns).toContain("bi analyst");
+      expect(patterns).toContain("product owner");
+    }
+    // Bare "analyst" would net finance/security/legal analysts — kept out.
+    expect(ROLE_SYNONYMS).not.toContain("analyst");
+    expect(rolePatternsFrom()).not.toContain("analyst");
   });
 });
 
@@ -174,6 +187,17 @@ describe("selectCandidates", () => {
 
     const res = await selectCandidates(bundle, 10, ["qa engineer"]);
     expect(res.ids).toEqual([qa]);
+  });
+
+  it("selects synonym-only titles via the default analyst-family net", async () => {
+    const reporting = await seedJob({ title: "Reporting Analyst" });
+    const bi = await seedJob({ title: "BI Analyst - Fresher" });
+    await seedJob({ title: "Frontend Engineer" }); // outside the family → out
+    await seedJob({ title: "Security Analyst" }); // bare-"analyst" trap → out
+
+    const res = await selectCandidates(bundle, 10);
+    expect(new Set(res.ids)).toEqual(new Set([reporting, bi]));
+    expect(res.candidates).toBe(2);
   });
 
   it("puts unscored jobs before already-scored ones and respects the limit", async () => {
@@ -229,17 +253,18 @@ describe("runPipeline — refresh + score", () => {
     expect(status.stage).toBe("done");
   });
 
-  it("selects using the profile's targetRoles when set", async () => {
+  it("profile targetRoles extend (not replace) the analyst-family net", async () => {
     await seedProfile({ summary: "x", targetRoles: ["QA Engineer"] });
-    const qa = await seedJob({ title: "QA Engineer" });
-    await seedJob({ title: "Business Analyst" }); // not in profile roles → skipped
+    const qa = await seedJob({ title: "QA Engineer" }); // in via profile
+    const ba = await seedJob({ title: "Business Analyst" }); // in via synonyms
+    await seedJob({ title: "Frontend Engineer" }); // in neither → skipped
     const provider = autoProvider(80);
 
-    const status = await runPipeline(bundle, { refresh: false, provider });
+    const status = await runPipeline(bundle, { refresh: false, provider, auto: false });
 
-    expect(status.scored).toBe(1);
-    const match = (await bundle.db.select().from(jobMatches).all())[0];
-    expect(match.jobId).toBe(qa);
+    expect(status.scored).toBe(2);
+    const matched = (await bundle.db.select().from(jobMatches).all()).map((m) => m.jobId);
+    expect(new Set(matched)).toEqual(new Set([qa, ba]));
   });
 
   it("still refreshes but carries a warning when no LLM provider is configured", async () => {
