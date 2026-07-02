@@ -1,8 +1,8 @@
 import { Router } from "express";
-import { eq, inArray, desc } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getDb } from "../db/index.ts";
-import { jobs, jobMatches } from "../db/schema.ts";
-import { scoreJob, scoreTopN, getMatch } from "../services/scoring.ts";
+import { jobs } from "../db/schema.ts";
+import { scoreJob, scoreTopN, getMatch, listMatches } from "../services/scoring.ts";
 import { getProvider } from "../services/llm/index.ts";
 import { getProfile } from "../services/profile.ts";
 
@@ -47,26 +47,11 @@ scoringRouter.post("/score/batch", async (req, res) => {
   res.json({ scored: matches.length, matches });
 });
 
-// GET /api/matches?sort=score&limit=50 — scored jobs, best first.
+// GET /api/matches?limit=50 — scored jobs the user can actually apply to,
+// best first. Regex-blocked and LLM-ineligible listings are hidden.
 scoringRouter.get("/matches", async (req, res) => {
   const { db } = getDb();
   const limit = Math.min(Number(req.query.limit) || 50, 200);
-  const top = await db
-    .select()
-    .from(jobMatches)
-    .orderBy(desc(jobMatches.matchScore))
-    .limit(limit)
-    .all();
-  const ids = top.map((m) => m.jobId);
-  const jobRows = ids.length
-    ? await db.select().from(jobs).where(inArray(jobs.id, ids)).all()
-    : [];
-  const jobById = new Map(jobRows.map((j) => [j.id, j]));
-  const out = top
-    .map((m) => {
-      const job = jobById.get(m.jobId);
-      return job ? { ...job, match: m } : null;
-    })
-    .filter(Boolean);
+  const out = await listMatches(db, limit);
   res.json({ total: out.length, jobs: out });
 });

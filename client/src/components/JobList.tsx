@@ -36,6 +36,41 @@ function sourceClass(source: string): string {
   return SOURCE_COLOR[source] ?? "bg-slate-100 text-slate-600";
 }
 
+/** ⛔/⚠️ chip when the screeners doubt the user can apply; null when fine. */
+export function EligibilityChip({ job }: { job: Job }) {
+  if (job.match?.eligible === false) {
+    return (
+      <span
+        title={(job.match.eligibilityFlags ?? []).join("; ") || "AI flagged as not eligible"}
+        className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700"
+      >
+        ⛔ Not eligible
+      </span>
+    );
+  }
+  if (job.eligibility === "blocked") {
+    return (
+      <span
+        title={job.eligibilityReason ?? "Screened out"}
+        className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700"
+      >
+        ⛔ {job.eligibilityReason ?? "Screened out"}
+      </span>
+    );
+  }
+  if (job.eligibility === "review") {
+    return (
+      <span
+        title={job.eligibilityReason ?? "Double-check the requirements"}
+        className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700"
+      >
+        ⚠️ Check eligibility
+      </span>
+    );
+  }
+  return null;
+}
+
 function JobCard({
   job,
   tracked,
@@ -108,6 +143,7 @@ function JobCard({
         {job.remote && (
           <span className="rounded bg-blue-50 px-1.5 py-0.5 text-blue-700">Remote</span>
         )}
+        <EligibilityChip job={job} />
         {job.location && <span className="text-slate-500">📍 {job.location}</span>}
         {job.employmentType && <span className="text-slate-500">· {job.employmentType}</span>}
         {salary && <span className="rounded bg-green-50 px-1.5 py-0.5 text-green-700">{salary}</span>}

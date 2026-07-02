@@ -71,9 +71,11 @@ export const api = {
     http<{ ok: true }>(`/api/applications/${id}`, { method: "DELETE" }),
   /** Direct download URL for the application's scheduled event as .ics. */
   icsUrl: (id: number) => `/api/applications/${id}/calendar.ics`,
+  /** Subscribable all-events feed — paste into Google/Apple "add calendar from URL". */
+  calendarFeedUrl: () => `${window.location.origin}/api/calendar.ics`,
 
-  // --- One-click pipeline: fetch remote PM/AI-PM/BA jobs → score vs resume ---
-  runPipeline: (opts: { refresh?: boolean; limit?: number } = {}) =>
+  // --- One-click pipeline: fetch my roles → screen → score → queue → tailor ---
+  runPipeline: (opts: { refresh?: boolean; limit?: number; auto?: boolean } = {}) =>
     http<{ started: boolean; status: PipelineStatus }>("/api/pipeline/run", {
       method: "POST",
       body: JSON.stringify(opts),

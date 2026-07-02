@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createDb, type DbBundle } from "../db/index.ts";
 import { jobs, resumeProfile, jobMatches } from "../db/schema.ts";
-import { scoreJob, scoreTopN, getMatchesFor, SCORE_BATCH_MAX } from "./scoring.ts";
+import { scoreJob, scoreTopN, getMatchesFor, listMatches, SCORE_BATCH_MAX } from "./scoring.ts";
 import { MockProvider } from "./llm/index.ts";
 
 const NOW = "2026-06-22T00:00:00.000Z";
@@ -163,6 +163,76 @@ describe("scoreTopN + getMatchesFor", () => {
     const map = await getMatchesFor(bundle.db, [a, b]);
     expect(map.get(a)?.matchScore).toBe(88);
     expect(map.has(b)).toBe(false);
+  });
+});
+
+describe("eligibility verdict from the LLM", () => {
+  it("parses and persists eligibility.eligible + flags", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    const provider = new MockProvider(
+      JSON.stringify({
+        score: 90,
+        archetype: "ai_pm",
+        rationale: "fit",
+        dimensions: {},
+        eligibility: { eligible: false, flags: ["US citizenship required"] },
+      })
+    );
+    const res = await scoreJob(bundle.db, id, { provider });
+    expect(res!.eligible).toBe(false);
+    expect(res!.eligibilityFlags).toEqual(["US citizenship required"]);
+  });
+
+  it("stores NULL eligibility when the model omits it (backwards compatible)", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    const res = await scoreJob(bundle.db, id, { provider: new MockProvider(scoreResponse(70)) });
+    expect(res!.eligible).toBeNull();
+    expect(res!.eligibilityFlags).toBeNull();
+  });
+});
+
+describe("listMatches — ranked + eligibility-filtered", () => {
+  async function seedMatchRow(jobId: number, score: number, eligible: boolean | null = null) {
+    await bundle.db
+      .insert(jobMatches)
+      .values({ jobId, matchScore: score, jobHash: "h", profileHash: "p", createdAt: NOW, eligible })
+      .run();
+  }
+
+  it("returns scored jobs best-first with the match attached", async () => {
+    const lo = await seedJob(bundle.db, { sourceId: "lo", dedupKey: "klo", url: "https://x/lo" });
+    const hi = await seedJob(bundle.db, { sourceId: "hi", dedupKey: "khi", url: "https://x/hi" });
+    await seedMatchRow(lo, 55);
+    await seedMatchRow(hi, 91);
+    const out = await listMatches(bundle.db, 50);
+    expect(out.map((j: any) => j.id)).toEqual([hi, lo]);
+    expect((out[0] as any).match.matchScore).toBe(91);
+  });
+
+  it("hides regex-blocked jobs and LLM-ineligible matches; keeps NULL/unknown", async () => {
+    const ok = await seedJob(bundle.db, { sourceId: "ok", dedupKey: "kok", url: "https://x/ok", eligibility: "pass" });
+    const blocked = await seedJob(bundle.db, {
+      sourceId: "bl", dedupKey: "kbl", url: "https://x/bl",
+      eligibility: "blocked", eligibilityReason: "US citizens only",
+    });
+    const inelig = await seedJob(bundle.db, { sourceId: "in", dedupKey: "kin", url: "https://x/in" });
+    const unknown = await seedJob(bundle.db, { sourceId: "un", dedupKey: "kun", url: "https://x/un" });
+    await seedMatchRow(ok, 90, true);
+    await seedMatchRow(blocked, 95, true); // high score but un-appliable → hidden
+    await seedMatchRow(inelig, 88, false);
+    await seedMatchRow(unknown, 60, null);
+    const out = await listMatches(bundle.db, 50);
+    expect(out.map((j: any) => j.id)).toEqual([ok, unknown]);
+  });
+
+  it("respects the limit", async () => {
+    for (let i = 0; i < 5; i++) {
+      const id = await seedJob(bundle.db, { sourceId: `s${i}`, dedupKey: `kd${i}`, url: `https://x/${i}` });
+      await seedMatchRow(id, 50 + i);
+    }
+    expect(await listMatches(bundle.db, 2)).toHaveLength(2);
   });
 });
 

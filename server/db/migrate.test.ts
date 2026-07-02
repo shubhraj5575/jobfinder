@@ -104,6 +104,39 @@ describe("migrate", () => {
     expect(row.next_event_title).toBeNull();
   });
 
+  it("adds eligibility columns to a pre-screening jobs table (NULL = unscreened)", async () => {
+    const client = await oldDb();
+    expect(await colExists(client, "eligibility")).toBe(false);
+
+    await migrate(client);
+
+    expect(await colExists(client, "eligibility")).toBe(true);
+    expect(await colExists(client, "eligibility_reason")).toBe(true);
+    const row = (await client.execute("SELECT eligibility FROM jobs LIMIT 1")).rows[0] as any;
+    expect(row.eligibility).toBeNull();
+  });
+
+  it("adds eligible/eligibility_flags to a pre-upgrade job_matches table", async () => {
+    const client = await oldDb();
+    await client.execute(`
+      CREATE TABLE job_matches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL,
+        match_score INTEGER NOT NULL,
+        job_hash TEXT NOT NULL,
+        profile_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+    await migrate(client);
+    const cols = new Set(
+      (await client.execute("PRAGMA table_info(job_matches)")).rows.map((c: any) => c.name)
+    );
+    expect(cols.has("eligible")).toBe(true);
+    expect(cols.has("eligibility_flags")).toBe(true);
+    await expect(migrate(client)).resolves.toBeUndefined(); // idempotent
+  });
+
   it("calendar-column migration is idempotent and tolerates a DB with no applications table", async () => {
     const bare = await oldDb(); // jobs only — migrate() must not throw
     await expect(migrate(bare)).resolves.toBeUndefined();

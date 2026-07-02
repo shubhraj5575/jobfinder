@@ -50,8 +50,9 @@ export default function Matches({
           <div className="text-3xl">⚡</div>
           <h3 className="mt-2 text-lg font-semibold text-slate-800">No matches scored yet</h3>
           <p className="mt-1 text-sm text-slate-500">
-            Run the pipeline to pull fresh remote Product Manager, AI PM and Business Analyst
-            jobs from every source and score them against your resume.
+            Run the pipeline to pull fresh remote Business / Data / Product Analyst jobs,
+            screen out roles you can't apply to, score the rest against your resume, and
+            auto-queue the best eligible ones with tailored docs.
           </p>
           <button
             onClick={onRunPipeline}
@@ -69,7 +70,7 @@ export default function Matches({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2">
         <span className="text-xs text-slate-500">
-          Best resume matches first — {total} scored so far
+          Best resume matches first — {total} scored · blocked/ineligible listings hidden
         </span>
         <button
           onClick={onScoreMore}

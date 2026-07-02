@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { DbHandle } from "../db/index.ts";
 import { jobs, resumeProfile, jobMatches, type JobMatch, type MatchDimensions } from "../db/schema.ts";
 import { getProvider, type LlmProvider } from "./llm/index.ts";
@@ -40,6 +40,8 @@ function parseScore(text: string): {
   archetype: string | null;
   rationale: string | null;
   dimensions: MatchDimensions | null;
+  eligible: boolean | null;
+  eligibilityFlags: string[] | null;
 } {
   let raw = text.trim();
   const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -53,11 +55,16 @@ function parseScore(text: string): {
   const archetype = typeof obj.archetype === "string" && ARCHETYPES.includes(obj.archetype)
     ? obj.archetype
     : null;
+  const elig = obj.eligibility;
   return {
     score: clampScore(obj.score),
     archetype,
     rationale: typeof obj.rationale === "string" ? obj.rationale : null,
     dimensions: obj.dimensions && typeof obj.dimensions === "object" ? (obj.dimensions as MatchDimensions) : null,
+    eligible: typeof elig?.eligible === "boolean" ? elig.eligible : null,
+    eligibilityFlags: Array.isArray(elig?.flags)
+      ? elig.flags.filter((f: unknown): f is string => typeof f === "string")
+      : null,
   };
 }
 
@@ -77,9 +84,14 @@ function buildPrompt(
     `{"score": <0-100 integer>, "archetype": <one of ${ARCHETYPES.join("|")}>,`,
     `"rationale": <one sentence>, "dimensions": {`,
     `"skills":{"score":0-100,"note":""},"seniority":{"score":0-100,"note":""},`,
-    `"domain":{"score":0-100,"note":""},"location":{"score":0-100,"note":""}}}`,
+    `"domain":{"score":0-100,"note":""},"location":{"score":0-100,"note":""}},`,
+    `"eligibility":{"eligible":<true|false>,"flags":[<short strings>]}}`,
     "Scoring guide (A=90+ exceptional fit, B=75-89 strong, C=60-74 partial, D=40-59 weak, F=<40 poor).",
     "`archetype` is the candidate role this job best fits.",
+    "`eligibility.eligible` is false ONLY when the candidate cannot realistically apply:",
+    "citizenship/security-clearance/work-authorization the candidate lacks (check the",
+    "profile's preferences.workAuth), on-site in a country the candidate cannot work in,",
+    "or seniority far above the candidate's level. List each blocker in `flags` (empty if eligible).",
     "",
     "CANDIDATE PROFILE (JSON):",
     truncate(JSON.stringify(profile), 6000),
@@ -151,6 +163,8 @@ export async function scoreJob(
       archetype: parsed.archetype,
       rationale: parsed.rationale,
       dimensions: parsed.dimensions,
+      eligible: parsed.eligible,
+      eligibilityFlags: parsed.eligibilityFlags,
       jobHash,
       profileHash,
       provider: provider.name,
@@ -163,6 +177,8 @@ export async function scoreJob(
         archetype: parsed.archetype,
         rationale: parsed.rationale,
         dimensions: parsed.dimensions,
+        eligible: parsed.eligible,
+        eligibilityFlags: parsed.eligibilityFlags,
         jobHash,
         profileHash,
         provider: provider.name,
@@ -209,4 +225,29 @@ export async function getMatchesFor(
 /** Single cached match (no LLM). */
 export async function getMatch(db: DbHandle, jobId: number): Promise<JobMatch | null> {
   return (await db.select().from(jobMatches).where(eq(jobMatches.jobId, jobId)).get()) ?? null;
+}
+
+/**
+ * Ranked scored jobs for the Matches view, best first — WITHOUT jobs the user
+ * can't apply to: regex-blocked listings and LLM-flagged ineligible ones are
+ * hidden (NULL = unknown/pre-upgrade → kept). No LLM calls.
+ */
+export async function listMatches(
+  db: DbHandle,
+  limit: number
+): Promise<Array<Record<string, unknown>>> {
+  const rows = await db
+    .select()
+    .from(jobMatches)
+    .innerJoin(jobs, eq(jobMatches.jobId, jobs.id))
+    .where(
+      and(
+        or(isNull(jobs.eligibility), ne(jobs.eligibility, "blocked")),
+        or(isNull(jobMatches.eligible), eq(jobMatches.eligible, true))
+      )
+    )
+    .orderBy(desc(jobMatches.matchScore))
+    .limit(limit)
+    .all();
+  return rows.map((r) => ({ ...r.jobs, match: r.job_matches }));
 }

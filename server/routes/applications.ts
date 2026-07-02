@@ -3,7 +3,7 @@ import { eq, desc } from "drizzle-orm";
 import { getDb } from "../db/index.ts";
 import { applications, jobs, APPLICATION_STATUSES, type ApplicationStatus } from "../db/schema.ts";
 import { getMatchesFor } from "../services/scoring.ts";
-import { buildIcs } from "../services/calendar.ts";
+import { buildIcs, buildCalendar, type IcsEvent } from "../services/calendar.ts";
 
 export const applicationsRouter = Router();
 
@@ -109,6 +109,41 @@ applicationsRouter.patch("/applications/:id", async (req, res) => {
     .returning()
     .get();
   res.json(row);
+});
+
+// GET /api/calendar.ics — EVERY scheduled next step as one subscribable feed.
+// Add it to Google/Apple/Outlook via "subscribe from URL" once and auto-queued
+// Apply reminders + interviews appear on your calendar with no further steps.
+// Stable UIDs mean re-syncs update events in place.
+applicationsRouter.get("/calendar.ics", async (_req, res) => {
+  const { db } = getDb();
+  const rows = await db
+    .select()
+    .from(applications)
+    .innerJoin(jobs, eq(applications.jobId, jobs.id))
+    .orderBy(desc(applications.updatedAt))
+    .all();
+
+  const events: IcsEvent[] = rows
+    .filter((r) => r.applications.nextEventAt)
+    .map((r) => ({
+      uid: `application-${r.applications.id}@jobfinder`,
+      start: r.applications.nextEventAt!,
+      summary: `${r.applications.nextEventTitle || "Next step"} — ${r.jobs.company} (${r.jobs.title})`,
+      description: [
+        `${r.jobs.title} @ ${r.jobs.company}`,
+        `Apply/posting: ${r.jobs.url}`,
+        r.applications.notes || "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      url: r.jobs.url,
+      location: r.jobs.remote ? "Remote" : r.jobs.location ?? undefined,
+    }));
+
+  res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+  res.setHeader("Content-Disposition", 'inline; filename="jobfinder.ics"');
+  res.send(buildCalendar(events, { name: "JobFinder" }));
 });
 
 // GET /api/applications/:id/calendar.ics — the scheduled next step as a

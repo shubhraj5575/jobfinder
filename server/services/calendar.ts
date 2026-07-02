@@ -1,7 +1,8 @@
 /**
- * Minimal RFC 5545 (.ics) generation for one "next step" event per tracked
- * application. Pure string building — no deps, no I/O — so every calendar app
- * (Apple/Google/Outlook) can import without OAuth.
+ * Minimal RFC 5545 (.ics) generation for "next step" events on tracked
+ * applications — one-event downloads and the subscribable all-events feed
+ * (GET /api/calendar.ics). Pure string building — no deps, no I/O — so every
+ * calendar app (Apple/Google/Outlook) can import or subscribe without OAuth.
  */
 
 export interface IcsEvent {
@@ -48,14 +49,11 @@ function fold(line: string): string[] {
   return out;
 }
 
-export function buildIcs(event: IcsEvent): string {
+function eventLines(event: IcsEvent): string[] {
   const startMs = new Date(event.start).getTime();
   const endMs = startMs + (event.durationMinutes ?? 60) * 60_000;
 
   const lines: string[] = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//jobfinder//EN",
     "BEGIN:VEVENT",
     `UID:${escapeText(event.uid)}`,
     `DTSTAMP:${formatIcsDate(new Date().toISOString())}`,
@@ -66,7 +64,20 @@ export function buildIcs(event: IcsEvent): string {
   if (event.description) lines.push(`DESCRIPTION:${escapeText(event.description)}`);
   if (event.location) lines.push(`LOCATION:${escapeText(event.location)}`);
   if (event.url) lines.push(`URL:${event.url}`);
-  lines.push("END:VEVENT", "END:VCALENDAR");
+  lines.push("END:VEVENT");
+  return lines;
+}
 
+/** N events in one VCALENDAR — the subscribable feed. Stable UIDs mean calendar
+ *  apps update events in place on re-sync instead of duplicating. */
+export function buildCalendar(events: IcsEvent[], opts: { name?: string } = {}): string {
+  const lines: string[] = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//jobfinder//EN"];
+  if (opts.name) lines.push(`X-WR-CALNAME:${escapeText(opts.name)}`);
+  for (const event of events) lines.push(...eventLines(event));
+  lines.push("END:VCALENDAR");
   return lines.flatMap(fold).join("\r\n");
+}
+
+export function buildIcs(event: IcsEvent): string {
+  return buildCalendar([event]);
 }

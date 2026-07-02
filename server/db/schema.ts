@@ -34,6 +34,11 @@ export const jobs = sqliteTable(
     // the same posting on two sources shares a merge_key but stays two rows. Nullable
     // so older rows / partial writes degrade gracefully (see migrate()).
     mergeKey: text("merge_key"),
+    // Regex eligibility pre-screen (services/eligibility.ts): pass|review|blocked.
+    // NULL = not screened yet (pre-upgrade rows; backfilled lazily in the pipeline).
+    // 'blocked' rows are never sent to the LLM scorer.
+    eligibility: text("eligibility").$type<"pass" | "review" | "blocked">(),
+    eligibilityReason: text("eligibility_reason"),
   },
   (t) => ({
     dedupKeyIdx: uniqueIndex("jobs_dedup_key_idx").on(t.dedupKey),
@@ -143,6 +148,10 @@ export const jobMatches = sqliteTable(
     profileHash: text("profile_hash").notNull(),
     provider: text("provider"),
     createdAt: text("created_at").notNull(),
+    // LLM eligibility verdict vs the profile's work-auth/seniority constraints.
+    // NULL = scored before this column existed (treated as eligible-unknown).
+    eligible: integer("eligible", { mode: "boolean" }),
+    eligibilityFlags: text("eligibility_flags", { mode: "json" }).$type<string[]>(),
   },
   (t) => ({
     jobIdx: uniqueIndex("job_matches_job_id_idx").on(t.jobId),

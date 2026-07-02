@@ -123,3 +123,33 @@ describe("refresh", () => {
     expect(byName.good.status).toBe("ok");
   });
 });
+
+describe("refresh — eligibility pre-screen at upsert", () => {
+  it("stamps pass/blocked eligibility on inserted rows", async () => {
+    const c = fakeConnector("fake", [
+      job({ sourceId: "1", url: "https://remotive.com/a", description: "Great entry-level role." }),
+      job({
+        sourceId: "2",
+        title: "Business Analyst",
+        url: "https://remotive.com/b",
+        description: "Must be a U.S. citizen with an active security clearance.",
+      }),
+    ]);
+    await refresh(bundle.db, { connectors: [c] });
+    const rows = await bundle.db.select().from(jobs).all();
+    const open = rows.find((r) => r.sourceId === "1")!;
+    const closed = rows.find((r) => r.sourceId === "2")!;
+    expect(open.eligibility).toBe("pass");
+    expect(closed.eligibility).toBe("blocked");
+    expect(closed.eligibilityReason).toMatch(/citizen/i);
+  });
+
+  it("re-screens on re-fetch when the description changes", async () => {
+    const before = job({ sourceId: "1", url: "https://remotive.com/a", description: "Open to all." });
+    await refresh(bundle.db, { connectors: [fakeConnector("fake", [before])] });
+    const after = { ...before, description: "US citizens only." };
+    await refresh(bundle.db, { connectors: [fakeConnector("fake", [after])] });
+    const row = (await bundle.db.select().from(jobs).all())[0];
+    expect(row.eligibility).toBe("blocked");
+  });
+});

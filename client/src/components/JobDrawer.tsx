@@ -92,6 +92,11 @@ function MatchPanel({
           {scoring ? "…" : "Re-score"}
         </button>
       </div>
+      {match.eligible === false && (
+        <p className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700">
+          ⛔ AI says you can't apply: {(match.eligibilityFlags ?? []).join("; ") || "requirements not met"}
+        </p>
+      )}
       {match.rationale && <p className="mt-2 text-sm text-slate-600">{match.rationale}</p>}
       <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
         {(["skills", "seniority", "domain", "location"] as const).map((k) => {
@@ -428,6 +433,17 @@ export default function JobDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
+          {job.eligibility === "blocked" && (
+            <p className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              ⛔ Screened out — {job.eligibilityReason ?? "you don't meet a hard requirement"}. Not
+              worth your time or API quota.
+            </p>
+          )}
+          {job.eligibility === "review" && (
+            <p className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700">
+              ⚠️ Double-check before applying — {job.eligibilityReason ?? "requirements are ambiguous"}.
+            </p>
+          )}
           {application && (
             <div className="mb-5">
               <NextStepPanel application={application} job={job} onUpdate={onUpdateApplication} />

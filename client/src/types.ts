@@ -19,7 +19,13 @@ export interface JobMatch {
   dimensions: MatchDimensions | null;
   provider: string | null;
   createdAt: string;
+  /** LLM eligibility verdict vs work-auth/seniority; null = unknown. */
+  eligible: boolean | null;
+  eligibilityFlags: string[] | null;
 }
+
+/** Regex pre-screen verdict stored on the job row; null = unscreened. */
+export type Eligibility = "pass" | "review" | "blocked";
 
 export interface Job {
   id: number;
@@ -45,6 +51,8 @@ export interface Job {
   sources: string[];
   /** Cached AI match score, attached read-time by /search and /jobs/:id. */
   match?: JobMatch | null;
+  eligibility?: Eligibility | null;
+  eligibilityReason?: string | null;
 }
 
 export type ApplicationStatus =
@@ -115,9 +123,16 @@ export const EMPTY_FILTERS: Filters = {
 /** Search defaults: remote-first (the whole app is remote-job focused). */
 export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS, remote: "true" };
 
-export type PipelineStage = "idle" | "refresh" | "score" | "done" | "error";
+export type PipelineStage =
+  | "idle"
+  | "refresh"
+  | "score"
+  | "queue"
+  | "tailor"
+  | "done"
+  | "error";
 
-/** Progress of the one-click fetch→score pipeline (poll /api/pipeline/status). */
+/** Progress of the one-click fetch→screen→score→queue→tailor pipeline. */
 export interface PipelineStatus {
   running: boolean;
   stage: PipelineStage;
@@ -125,8 +140,15 @@ export interface PipelineStatus {
   finishedAt: string | null;
   refresh: RefreshResult | null;
   candidates: number;
+  /** Role-matching jobs the eligibility screen excluded (never LLM-scored). */
+  screenedOut: number;
   toScore: number;
   scored: number;
+  /** Eligible high-scorers auto-added to the board this run. */
+  queued: number;
+  toTailor: number;
+  /** Tailored resume+cover-letter docs generated this run. */
+  tailored: number;
   warning: string | null;
   error: string | null;
 }

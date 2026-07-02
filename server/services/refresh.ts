@@ -3,6 +3,7 @@ import { jobs } from "../db/schema.ts";
 import { buildDedupKey, buildMergeKey } from "../connectors/normalize.ts";
 import { connectors as defaultConnectors } from "../connectors/registry.ts";
 import type { Connector, NormalizedJob } from "../connectors/types.ts";
+import { screenJob } from "./eligibility.ts";
 
 export interface SourceResult {
   source: string;
@@ -29,6 +30,9 @@ interface RefreshOpts {
 async function upsert(db: DbHandle, j: NormalizedJob, fetchedAt: string): Promise<string> {
   const dedupKey = buildDedupKey({ company: j.company, title: j.title, url: j.url });
   const mergeKey = buildMergeKey({ company: j.company, title: j.title });
+  // Free regex eligibility pre-screen — 'blocked' rows never reach the LLM.
+  const screen = screenJob({ title: j.title, location: j.location, description: j.description });
+  const eligibilityReason = screen.reasons.join("; ") || null;
   await db.insert(jobs)
     .values({
       source: j.source,
@@ -50,6 +54,8 @@ async function upsert(db: DbHandle, j: NormalizedJob, fetchedAt: string): Promis
       fetchedAt,
       dedupKey,
       mergeKey,
+      eligibility: screen.status,
+      eligibilityReason,
     })
     .onConflictDoUpdate({
       target: jobs.dedupKey,
@@ -72,6 +78,9 @@ async function upsert(db: DbHandle, j: NormalizedJob, fetchedAt: string): Promis
         fetchedAt,
         // company/title can change on re-fetch → keep merge_key in lockstep.
         mergeKey,
+        // JD text can change on re-fetch → re-screen eligibility in lockstep too.
+        eligibility: screen.status,
+        eligibilityReason,
       },
     })
     .run();

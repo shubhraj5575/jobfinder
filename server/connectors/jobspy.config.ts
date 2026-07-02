@@ -13,14 +13,17 @@
  * per-board `[jobspy:<board>]` error and contribute nothing.
  */
 
-/** The four target roles plus close synonyms. The user edits this list. */
+/**
+ * The role family this whole app hunts for — deliberately NARROW (2026-07-02):
+ * every extra role costs scrape passes and LLM scoring quota. Searching
+ * "Data Analyst" also surfaces "Business Data Analyst"; LIKE-matching in the
+ * pipeline catches "Junior …" variants. The profile's targetRoles (Profile
+ * tab) overrides this for pipeline selection; this list drives the scraper.
+ */
 export const TARGET_ROLES: string[] = [
-  "AI Product Manager",
-  "AI Product Engineer",
-  "Product Manager",
-  "Associate Product Manager",
   "Business Analyst",
-  "Business Data Analyst",
+  "Data Analyst",
+  "Product Analyst",
 ];
 
 /** One scrape pass for a board: a geo/remote slice of the search. */

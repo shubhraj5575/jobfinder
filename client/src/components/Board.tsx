@@ -3,7 +3,30 @@ import type { ApplicationStatus, ApplicationWithJob, Job } from "../types";
 import { STATUSES } from "../types";
 import { SOURCE_LABELS, timeAgo } from "../lib/format";
 import { eventChipLabel, isOverdue } from "../lib/calendar";
-import { scoreColor } from "../api";
+import { api, scoreColor } from "../api";
+
+/** Copies the subscribable feed URL — paste once into Google/Apple Calendar
+ *  ("add calendar from URL") and every 📅 next step syncs automatically. */
+function CalendarFeedButton() {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(api.calendarFeedUrl());
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2500);
+        } catch {
+          /* clipboard unavailable */
+        }
+      }}
+      title="Copy the calendar feed URL, then in Google Calendar: Other calendars → + → From URL. All scheduled next steps stay in sync."
+      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+    >
+      {copied ? "Feed URL copied ✓ — paste in Google Calendar → From URL" : "📅 Sync to calendar"}
+    </button>
+  );
+}
 
 interface Props {
   applications: ApplicationWithJob[];
@@ -27,8 +50,17 @@ export default function Board({ applications, onMove, onSelect, onDelete }: Prop
   const byStatus = (s: ApplicationStatus) => applications.filter((a) => a.status === s);
 
   return (
-    <div className="flex-1 overflow-x-auto p-4">
-      <div className="flex gap-3 min-w-max h-full">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2">
+        <span className="text-xs text-slate-500">
+          Saved = your apply queue — the pipeline drops eligible high-scorers here with docs ready
+        </span>
+        <span className="ml-auto">
+          <CalendarFeedButton />
+        </span>
+      </div>
+      <div className="flex-1 overflow-x-auto p-4">
+        <div className="flex gap-3 min-w-max h-full">
         {STATUSES.map((status) => {
           const cards = byStatus(status);
           return (
@@ -121,6 +153,7 @@ export default function Board({ applications, onMove, onSelect, onDelete }: Prop
             </div>
           );
         })}
+        </div>
       </div>
     </div>
   );

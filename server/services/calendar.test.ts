@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildIcs } from "./calendar.ts";
+import { buildIcs, buildCalendar } from "./calendar.ts";
 
 const BASE = {
   uid: "app-7@jobfinder",
@@ -64,5 +64,29 @@ describe("buildIcs", () => {
     }
     // Unfolding restores the full value.
     expect(unfolded(ics)).toContain(`DESCRIPTION:${long}`);
+  });
+});
+
+describe("buildCalendar (subscribable feed)", () => {
+  it("renders multiple VEVENTs in one VCALENDAR with a calendar name", () => {
+    const ics = buildCalendar(
+      [
+        { uid: "a@jobfinder", start: "2026-07-04T10:00:00.000Z", summary: "Apply — Acme" },
+        { uid: "b@jobfinder", start: "2026-07-05T10:00:00.000Z", summary: "Follow up — Globex" },
+      ],
+      { name: "JobFinder" }
+    );
+    expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+    expect(ics.match(/BEGIN:VCALENDAR/g)).toHaveLength(1);
+    expect(ics).toContain("X-WR-CALNAME:JobFinder");
+    expect(ics).toContain("UID:a@jobfinder");
+    expect(ics).toContain("UID:b@jobfinder");
+  });
+
+  it("renders an empty feed as a valid empty calendar", () => {
+    const ics = buildCalendar([]);
+    expect(ics).toContain("BEGIN:VCALENDAR");
+    expect(ics).toContain("END:VCALENDAR");
+    expect(ics).not.toContain("BEGIN:VEVENT");
   });
 });

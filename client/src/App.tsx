@@ -96,11 +96,16 @@ export default function App() {
             showToast(`Pipeline failed: ${s.error}`);
           } else {
             const fetched = s.refresh?.totalUpserted;
-            showToast(
-              `⚡ Pipeline done — ${fetched != null ? `${fetched} jobs fetched, ` : ""}` +
-                `${s.scored} scored${s.warning ? ` · ${s.warning}` : ""}`
-            );
-            if (s.scored > 0) setView("matches");
+            const parts = [
+              fetched != null ? `${fetched} fetched` : "",
+              `${s.scored} scored`,
+              s.screenedOut ? `${s.screenedOut} screened out` : "",
+              s.queued ? `${s.queued} queued to apply` : "",
+              s.tailored ? `${s.tailored} tailored` : "",
+            ].filter(Boolean);
+            showToast(`⚡ Pipeline done — ${parts.join(", ")}${s.warning ? ` · ${s.warning}` : ""}`);
+            if (s.queued > 0) setView("board");
+            else if (s.scored > 0) setView("matches");
           }
           setMatchesReload((k) => k + 1);
           setSearchReload((k) => k + 1);
@@ -308,16 +313,23 @@ export default function App() {
 function PipelineBanner({ status }: { status: PipelineStatus }) {
   const label =
     status.stage === "refresh"
-      ? "Fetching remote jobs from all sources…"
-      : status.toScore > 0
-        ? `Scoring against your resume… ${status.scored}/${status.toScore}`
-        : "Selecting remote PM / AI PM / BA jobs to score…";
+      ? "Fetching your target-role jobs from all sources…"
+      : status.stage === "queue"
+        ? "Queueing eligible high-scorers onto your board…"
+        : status.stage === "tailor"
+          ? `Tailoring resume + cover letter… ${status.tailored}/${status.toTailor}`
+          : status.toScore > 0
+            ? `Scoring against your resume… ${status.scored}/${status.toScore}`
+            : "Screening eligibility & selecting your role-matching jobs…";
   return (
     <div className="flex items-center gap-2 border-b border-blue-100 bg-blue-50 px-5 py-1.5 text-xs text-blue-700">
       <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-blue-500" />
       <span>⚡ Pipeline running — {label}</span>
       {status.candidates > 0 && (
-        <span className="text-blue-400">({status.candidates} matching jobs in pool)</span>
+        <span className="text-blue-400">
+          ({status.candidates} eligible in pool
+          {status.screenedOut ? `, ${status.screenedOut} screened out` : ""})
+        </span>
       )}
     </div>
   );
@@ -408,7 +420,7 @@ function Header({
         <button
           onClick={onRunPipeline}
           disabled={running || refreshing}
-          title="Fetch remote PM / AI PM / BA jobs from every source, then AI-score them against your resume"
+          title="Fetch your target-role jobs, screen eligibility, AI-score vs your resume, then auto-queue + tailor the best eligible ones"
           className="rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60"
         >
           {running ? "Pipeline running…" : "⚡ Run pipeline"}

@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   posted_at TEXT,
   fetched_at TEXT NOT NULL,
   dedup_key TEXT NOT NULL,
-  merge_key TEXT
+  merge_key TEXT,
+  eligibility TEXT,
+  eligibility_reason TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedup_key_idx ON jobs (dedup_key);
 CREATE INDEX IF NOT EXISTS jobs_source_idx ON jobs (source);
@@ -95,7 +97,9 @@ CREATE TABLE IF NOT EXISTS job_matches (
   job_hash TEXT NOT NULL,
   profile_hash TEXT NOT NULL,
   provider TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  eligible INTEGER,
+  eligibility_flags TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS job_matches_job_id_idx ON job_matches (job_id);
 
@@ -124,11 +128,33 @@ export interface DbBundle {
  */
 export async function migrate(client: Client): Promise<void> {
   const info = await client.execute("PRAGMA table_info(jobs)");
-  const hasMergeKey = info.rows.some((c) => (c as Record<string, unknown>).name === "merge_key");
-  if (!hasMergeKey) {
+  const jobCols = new Set(info.rows.map((c) => (c as Record<string, unknown>).name));
+  if (!jobCols.has("merge_key")) {
     await client.execute("ALTER TABLE jobs ADD COLUMN merge_key TEXT");
   }
   await client.execute("CREATE INDEX IF NOT EXISTS jobs_merge_key_idx ON jobs (merge_key)");
+
+  // Eligibility pre-screen columns (2026-07). NULL = unscreened; the pipeline
+  // backfills lazily (regex screen in JS — not expressible in SQL).
+  if (!jobCols.has("eligibility")) {
+    await client.execute("ALTER TABLE jobs ADD COLUMN eligibility TEXT");
+  }
+  if (!jobCols.has("eligibility_reason")) {
+    await client.execute("ALTER TABLE jobs ADD COLUMN eligibility_reason TEXT");
+  }
+
+  // LLM eligibility verdict columns on job_matches (2026-07); guarded like
+  // applications below so partial test DBs are skipped.
+  const matchInfo = await client.execute("PRAGMA table_info(job_matches)");
+  if (matchInfo.rows.length) {
+    const matchCols = new Set(matchInfo.rows.map((c) => (c as Record<string, unknown>).name));
+    if (!matchCols.has("eligible")) {
+      await client.execute("ALTER TABLE job_matches ADD COLUMN eligible INTEGER");
+    }
+    if (!matchCols.has("eligibility_flags")) {
+      await client.execute("ALTER TABLE job_matches ADD COLUMN eligibility_flags TEXT");
+    }
+  }
 
   // Calendar columns (2026-07): ALTER only when the table pre-exists without
   // them (fresh DBs get them from SCHEMA_SQL; a jobs-only test DB is skipped).
