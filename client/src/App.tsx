@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import {
+  DEFAULT_FILTERS,
   EMPTY_FILTERS,
+  type ApplicationPatch,
   type ApplicationStatus,
   type ApplicationWithJob,
   type Filters,
   type Job,
   type Meta,
+  type PipelineStatus,
   type RefreshResult,
   type SavedSearch,
   type Stats,
@@ -19,12 +22,13 @@ import StatsPanel from "./components/Stats";
 import Companies from "./components/Companies";
 import ProfileEditor from "./components/ProfileEditor";
 import AnswerBank from "./components/AnswerBank";
+import Matches from "./components/Matches";
 
-type View = "search" | "board" | "stats" | "companies" | "profile" | "answers";
+type View = "search" | "matches" | "board" | "stats" | "companies" | "profile" | "answers";
 
 export default function App() {
   const [view, setView] = useState<View>("search");
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -35,6 +39,11 @@ export default function App() {
   const [selected, setSelected] = useState<Job | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [pipeline, setPipeline] = useState<PipelineStatus | null>(null);
+  const [matchesReload, setMatchesReload] = useState(0);
+  const [searchReload, setSearchReload] = useState(0);
+
+  const pipelineRunning = pipeline?.running ?? false;
 
   const trackedJobIds = useMemo(
     () => new Set(applications.map((a) => a.jobId)),
@@ -52,14 +61,15 @@ export default function App() {
   );
   const loadStats = useCallback(() => api.stats().then(setStats).catch(() => {}), []);
 
-  // Initial load.
+  // Initial load (pipeline status too — resume the banner if a run is active).
   useEffect(() => {
     loadMeta();
     loadApplications();
     loadSaved();
+    api.pipelineStatus().then(setPipeline).catch(() => {});
   }, [loadMeta, loadApplications, loadSaved]);
 
-  // Debounced search whenever filters change.
+  // Debounced search whenever filters change (searchReload = post-pipeline refetch).
   useEffect(() => {
     setLoading(true);
     const t = setTimeout(() => {
@@ -72,7 +82,46 @@ export default function App() {
         .finally(() => setLoading(false));
     }, 250);
     return () => clearTimeout(t);
-  }, [filters]);
+  }, [filters, searchReload]);
+
+  // Poll pipeline progress while a run is active; fire completion actions once.
+  useEffect(() => {
+    if (!pipelineRunning) return;
+    const t = setInterval(async () => {
+      try {
+        const s = await api.pipelineStatus();
+        setPipeline(s);
+        if (!s.running) {
+          if (s.stage === "error") {
+            showToast(`Pipeline failed: ${s.error}`);
+          } else {
+            const fetched = s.refresh?.totalUpserted;
+            showToast(
+              `⚡ Pipeline done — ${fetched != null ? `${fetched} jobs fetched, ` : ""}` +
+                `${s.scored} scored${s.warning ? ` · ${s.warning}` : ""}`
+            );
+            if (s.scored > 0) setView("matches");
+          }
+          setMatchesReload((k) => k + 1);
+          setSearchReload((k) => k + 1);
+          loadMeta();
+          loadApplications();
+        }
+      } catch {
+        /* transient poll failure — keep trying */
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [pipelineRunning, loadMeta, loadApplications]);
+
+  const handleRunPipeline = async (opts: { refresh?: boolean } = {}) => {
+    try {
+      const r = await api.runPipeline(opts);
+      setPipeline(r.status);
+    } catch (e) {
+      showToast(`Pipeline: ${(e as Error).message}`);
+    }
+  };
 
   useEffect(() => {
     if (view === "stats") loadStats();
@@ -111,19 +160,27 @@ export default function App() {
     await loadApplications();
   };
 
-  const handleStatusChange = async (appId: number, status: ApplicationStatus) => {
+  const handleUpdateApplication = async (appId: number, patch: ApplicationPatch) => {
     // optimistic
     setApplications((apps) =>
-      apps.map((a) => (a.id === appId ? { ...a, status } : a))
+      apps.map((a) => (a.id === appId ? { ...a, ...patch } : a))
     );
-    await api.updateApplication(appId, { status });
+    await api.updateApplication(appId, patch);
     loadApplications();
     if (view === "stats") loadStats();
   };
 
+  const handleStatusChange = (appId: number, status: ApplicationStatus) =>
+    handleUpdateApplication(appId, { status });
+
   const handleDrawerStatus = async (status: ApplicationStatus) => {
     const app = applications.find((a) => a.jobId === selected?.id);
     if (app) await handleStatusChange(app.id, status);
+  };
+
+  const handleDrawerPatch = async (patch: ApplicationPatch) => {
+    const app = applications.find((a) => a.jobId === selected?.id);
+    if (app) await handleUpdateApplication(app.id, patch);
   };
 
   const handleDelete = async (appId: number) => {
@@ -155,9 +212,13 @@ export default function App() {
         onKeyword={(q) => patchFilters({ q })}
         onRefresh={handleRefresh}
         refreshing={refreshing}
+        onRunPipeline={() => handleRunPipeline()}
+        pipeline={pipeline}
         registry={meta?.registry ?? []}
         trackedCount={trackedCount}
       />
+
+      {pipelineRunning && <PipelineBanner status={pipeline!} />}
 
       <div className="flex min-h-0 flex-1">
         {view === "search" && (
@@ -165,7 +226,7 @@ export default function App() {
             meta={meta}
             filters={filters}
             onChange={patchFilters}
-            onReset={() => setFilters(EMPTY_FILTERS)}
+            onReset={() => setFilters(DEFAULT_FILTERS)}
           />
         )}
 
@@ -193,6 +254,18 @@ export default function App() {
               />
             </>
           )}
+          {view === "matches" && (
+            <Matches
+              trackedJobIds={trackedJobIds}
+              selectedId={selected?.id ?? null}
+              onSelect={setSelected}
+              onTrack={handleTrack}
+              reloadKey={matchesReload}
+              pipelineRunning={pipelineRunning}
+              onRunPipeline={() => handleRunPipeline()}
+              onScoreMore={() => handleRunPipeline({ refresh: false })}
+            />
+          )}
           {view === "board" && (
             <Board
               applications={applications}
@@ -219,12 +292,32 @@ export default function App() {
         onClose={() => setSelected(null)}
         onTrack={handleTrack}
         onStatusChange={handleDrawerStatus}
+        onUpdateApplication={handleDrawerPatch}
       />
 
       {toast && (
         <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm text-white shadow-lg">
           {toast}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Slim live-progress strip shown under the header while the pipeline runs. */
+function PipelineBanner({ status }: { status: PipelineStatus }) {
+  const label =
+    status.stage === "refresh"
+      ? "Fetching remote jobs from all sources…"
+      : status.toScore > 0
+        ? `Scoring against your resume… ${status.scored}/${status.toScore}`
+        : "Selecting remote PM / AI PM / BA jobs to score…";
+  return (
+    <div className="flex items-center gap-2 border-b border-blue-100 bg-blue-50 px-5 py-1.5 text-xs text-blue-700">
+      <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-blue-500" />
+      <span>⚡ Pipeline running — {label}</span>
+      {status.candidates > 0 && (
+        <span className="text-blue-400">({status.candidates} matching jobs in pool)</span>
       )}
     </div>
   );
@@ -237,6 +330,8 @@ function Header({
   onKeyword,
   onRefresh,
   refreshing,
+  onRunPipeline,
+  pipeline,
   registry,
   trackedCount,
 }: {
@@ -246,11 +341,15 @@ function Header({
   onKeyword: (q: string) => void;
   onRefresh: () => void;
   refreshing: boolean;
+  onRunPipeline: () => void;
+  pipeline: PipelineStatus | null;
   registry: Meta["registry"];
   trackedCount: number;
 }) {
+  const running = pipeline?.running ?? false;
   const tabs: { key: View; label: string }[] = [
     { key: "search", label: "Search" },
+    { key: "matches", label: "✨ Matches" },
     { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}` },
     { key: "stats", label: "Stats" },
     { key: "companies", label: "Companies" },
@@ -300,10 +399,19 @@ function Header({
         </div>
         <button
           onClick={onRefresh}
-          disabled={refreshing}
+          disabled={refreshing || running}
+          title="Fetch all sources only (no AI scoring)"
+          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+        >
+          {refreshing ? "…" : "↻"}
+        </button>
+        <button
+          onClick={onRunPipeline}
+          disabled={running || refreshing}
+          title="Fetch remote PM / AI PM / BA jobs from every source, then AI-score them against your resume"
           className="rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60"
         >
-          {refreshing ? "Refreshing…" : "↻ Refresh"}
+          {running ? "Pipeline running…" : "⚡ Run pipeline"}
         </button>
       </div>
     </header>

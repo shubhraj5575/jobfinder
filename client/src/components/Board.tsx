@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { ApplicationStatus, ApplicationWithJob, Job } from "../types";
 import { STATUSES } from "../types";
 import { SOURCE_LABELS, timeAgo } from "../lib/format";
+import { eventChipLabel, isOverdue } from "../lib/calendar";
+import { scoreColor } from "../api";
 
 interface Props {
   applications: ApplicationWithJob[];
@@ -67,6 +69,16 @@ export default function Board({ applications, onMove, onSelect, onDelete }: Prop
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-sm font-medium text-slate-800 line-clamp-2">
+                        {app.job.match && (
+                          <span
+                            title={app.job.match.rationale ?? "AI match score"}
+                            className={`mr-1.5 rounded px-1 py-0.5 text-[11px] font-bold ${scoreColor(
+                              app.job.match.matchScore
+                            )}`}
+                          >
+                            {app.job.match.matchScore}
+                          </span>
+                        )}
                         {app.job.title}
                       </p>
                       <button
@@ -85,6 +97,19 @@ export default function Board({ applications, onMove, onSelect, onDelete }: Prop
                       <span>{SOURCE_LABELS[app.job.source] ?? app.job.source}</span>
                       {app.appliedAt && <span>· applied {timeAgo(app.appliedAt)}</span>}
                     </div>
+                    {app.nextEventAt && (
+                      <div
+                        className={`mt-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                          isOverdue(app.nextEventAt)
+                            ? "bg-red-50 text-red-600"
+                            : "bg-amber-50 text-amber-700"
+                        }`}
+                        title={app.nextEventTitle ?? "Next step"}
+                      >
+                        📅 {app.nextEventTitle ? `${app.nextEventTitle} · ` : ""}
+                        {eventChipLabel(app.nextEventAt)}
+                      </div>
+                    )}
                   </div>
                 ))}
                 {cards.length === 0 && (

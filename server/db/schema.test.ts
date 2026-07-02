@@ -57,3 +57,27 @@ describe("v2/v3 schema: job_matches + answer_bank", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("calendar columns on applications", () => {
+  it("fresh schema includes next_event_at and next_event_title", async () => {
+    const { client } = await createDb(":memory:");
+    const cols = await columns(client, "applications");
+    expect(cols).toContain("next_event_at");
+    expect(cols).toContain("next_event_title");
+  });
+
+  it("accepts an application row with a scheduled next event", async () => {
+    const { client } = await createDb(":memory:");
+    await client.execute(
+      "INSERT INTO jobs (source, source_id, title, company, url, fetched_at, dedup_key) VALUES ('x','1','T','C','https://x/1','t','k')"
+    );
+    await client.execute(
+      "INSERT INTO applications (job_id, created_at, updated_at, next_event_at, next_event_title) VALUES (1, 't', 't', '2026-07-04T10:00:00.000Z', 'Follow up')"
+    );
+    const row = (
+      await client.execute("SELECT next_event_at, next_event_title FROM applications")
+    ).rows[0] as any;
+    expect(row.next_event_at).toBe("2026-07-04T10:00:00.000Z");
+    expect(row.next_event_title).toBe("Follow up");
+  });
+});

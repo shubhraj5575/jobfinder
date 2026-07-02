@@ -36,6 +36,33 @@ async function colExists(client: Client, col: string): Promise<boolean> {
   );
 }
 
+/** Build a pre-calendar ("old") applications table alongside jobs. */
+async function oldDbWithApplications(): Promise<Client> {
+  const client = await oldDb();
+  await client.execute(`
+    CREATE TABLE applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Saved',
+      notes TEXT,
+      applied_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      tailored_doc_id INTEGER
+    );
+  `);
+  await client.execute(
+    "INSERT INTO applications (job_id, created_at, updated_at) VALUES (1, 't', 't')"
+  );
+  return client;
+}
+
+async function appColExists(client: Client, col: string): Promise<boolean> {
+  return (await client.execute("PRAGMA table_info(applications)")).rows.some(
+    (c: any) => c.name === col
+  );
+}
+
 describe("migrate", () => {
   it("adds merge_key column and backfills it from company + title", async () => {
     const client = await oldDb();
@@ -59,5 +86,31 @@ describe("migrate", () => {
       await client.execute("SELECT merge_key FROM jobs ORDER BY id")
     ).rows as unknown as { merge_key: string }[];
     expect(rows[0].merge_key).toBe("acme corp|senior engineer");
+  });
+
+  it("adds next_event_at/next_event_title to a pre-calendar applications table", async () => {
+    const client = await oldDbWithApplications();
+    expect(await appColExists(client, "next_event_at")).toBe(false);
+
+    await migrate(client);
+
+    expect(await appColExists(client, "next_event_at")).toBe(true);
+    expect(await appColExists(client, "next_event_title")).toBe(true);
+    // Existing rows survive with NULL event fields.
+    const row = (
+      await client.execute("SELECT next_event_at, next_event_title FROM applications")
+    ).rows[0] as any;
+    expect(row.next_event_at).toBeNull();
+    expect(row.next_event_title).toBeNull();
+  });
+
+  it("calendar-column migration is idempotent and tolerates a DB with no applications table", async () => {
+    const bare = await oldDb(); // jobs only — migrate() must not throw
+    await expect(migrate(bare)).resolves.toBeUndefined();
+
+    const client = await oldDbWithApplications();
+    await migrate(client);
+    await expect(migrate(client)).resolves.toBeUndefined();
+    expect(await appColExists(client, "next_event_at")).toBe(true);
   });
 });

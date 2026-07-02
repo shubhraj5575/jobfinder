@@ -71,6 +71,17 @@ export interface Application {
   createdAt: string;
   updatedAt: string;
   tailoredDocId: number | null;
+  /** Scheduled next step (interview/follow-up/deadline) — feeds calendar + 📅 chips. */
+  nextEventAt: string | null;
+  nextEventTitle: string | null;
+}
+
+/** Fields the client may PATCH on an application. */
+export interface ApplicationPatch {
+  status?: ApplicationStatus;
+  notes?: string | null;
+  nextEventAt?: string | null;
+  nextEventTitle?: string | null;
 }
 
 export interface ApplicationWithJob extends Application {
@@ -100,6 +111,25 @@ export const EMPTY_FILTERS: Filters = {
   location: "",
   hasSalary: false,
 };
+
+/** Search defaults: remote-first (the whole app is remote-job focused). */
+export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS, remote: "true" };
+
+export type PipelineStage = "idle" | "refresh" | "score" | "done" | "error";
+
+/** Progress of the one-click fetch→score pipeline (poll /api/pipeline/status). */
+export interface PipelineStatus {
+  running: boolean;
+  stage: PipelineStage;
+  startedAt: string | null;
+  finishedAt: string | null;
+  refresh: RefreshResult | null;
+  candidates: number;
+  toScore: number;
+  scored: number;
+  warning: string | null;
+  error: string | null;
+}
 
 export interface Meta {
   total: number;

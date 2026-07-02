@@ -47,7 +47,9 @@ CREATE TABLE IF NOT EXISTS applications (
   applied_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  tailored_doc_id INTEGER
+  tailored_doc_id INTEGER,
+  next_event_at TEXT,
+  next_event_title TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS applications_job_id_idx ON applications (job_id);
 CREATE INDEX IF NOT EXISTS applications_status_idx ON applications (status);
@@ -127,6 +129,19 @@ export async function migrate(client: Client): Promise<void> {
     await client.execute("ALTER TABLE jobs ADD COLUMN merge_key TEXT");
   }
   await client.execute("CREATE INDEX IF NOT EXISTS jobs_merge_key_idx ON jobs (merge_key)");
+
+  // Calendar columns (2026-07): ALTER only when the table pre-exists without
+  // them (fresh DBs get them from SCHEMA_SQL; a jobs-only test DB is skipped).
+  const appInfo = await client.execute("PRAGMA table_info(applications)");
+  if (appInfo.rows.length) {
+    const appCols = new Set(appInfo.rows.map((c) => (c as Record<string, unknown>).name));
+    if (!appCols.has("next_event_at")) {
+      await client.execute("ALTER TABLE applications ADD COLUMN next_event_at TEXT");
+    }
+    if (!appCols.has("next_event_title")) {
+      await client.execute("ALTER TABLE applications ADD COLUMN next_event_title TEXT");
+    }
+  }
 
   const stale = await client.execute(
     "SELECT id, company, title FROM jobs WHERE merge_key IS NULL"

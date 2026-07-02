@@ -4,16 +4,24 @@ A personal, local job-search, tracking (and soon AI-tailoring) tool. Runs entire
 on your machine — no accounts, no hosting, no paid APIs. Aggregates remote jobs from
 free sources, lets you filter and track applications on a Kanban board.
 
-## Status: v1 — Search + Filters + Tracking ✅
+## Status: v4 — One-click pipeline + Matches + Calendar ✅
 
-- **Sources:** Remotive + Arbeitnow (keyless) and Adzuna (optional free key).
-- **Search & filters:** keyword, source, remote/onsite, date posted, employment
-  type, category, location, salary-present, skill tags. Saved searches persist.
+- **⚡ One-click pipeline:** fetches remote jobs from every source, picks remote
+  Product Manager / AI PM / Business Analyst roles, and AI-scores them against
+  your resume — one button, live progress banner, lands on the **Matches** tab.
+- **✨ Matches view:** all scored jobs ranked best-first, with archetype,
+  rationale and per-dimension scores; "Score 10 more" works through the backlog
+  (free-tier-friendly batches).
+- **Remote-first search:** filters default to Remote; seeded saved searches for
+  PM / AI PM / BA. Sources: 10+ keyless boards + JobSpy scraper + your
+  Greenhouse/Ashby/Lever company watchlist.
 - **Tracking:** Kanban board (`Saved → Applied → Interviewing → Offer → Rejected`)
-  with drag-between-columns, plus a stats view (pipeline, over-time, response rate).
-- **Per-job drawer:** full sanitized description, apply link, status, tags.
-
-> v2 (AI resume tailoring with Gemini) and v3 (automation + more sources) are planned.
+  with drag-between-columns, AI-score chips, plus a stats view.
+- **📅 Calendar:** schedule a next step (interview / follow-up / apply deadline)
+  on any tracked job — one-click **Google Calendar** link or **.ics download**
+  (Apple/Outlook), overdue chips on the board.
+- **AI (Gemini free tier):** match scoring vs your parsed resume profile +
+  per-job tailored resume & cover letter + answer bank for quick-copy.
 
 ## Requirements
 

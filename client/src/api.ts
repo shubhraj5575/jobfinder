@@ -1,4 +1,5 @@
 import type {
+  ApplicationPatch,
   ApplicationStatus,
   ApplicationWithJob,
   Application,
@@ -8,6 +9,7 @@ import type {
   Job,
   JobMatch,
   Meta,
+  PipelineStatus,
   Profile,
   ProfileRow,
   RefreshResult,
@@ -60,13 +62,25 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ jobId, status }),
     }),
-  updateApplication: (id: number, patch: { status?: ApplicationStatus; notes?: string }) =>
+  updateApplication: (id: number, patch: ApplicationPatch) =>
     http<Application>(`/api/applications/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
   deleteApplication: (id: number) =>
     http<{ ok: true }>(`/api/applications/${id}`, { method: "DELETE" }),
+  /** Direct download URL for the application's scheduled event as .ics. */
+  icsUrl: (id: number) => `/api/applications/${id}/calendar.ics`,
+
+  // --- One-click pipeline: fetch remote PM/AI-PM/BA jobs → score vs resume ---
+  runPipeline: (opts: { refresh?: boolean; limit?: number } = {}) =>
+    http<{ started: boolean; status: PipelineStatus }>("/api/pipeline/run", {
+      method: "POST",
+      body: JSON.stringify(opts),
+    }),
+  pipelineStatus: () => http<PipelineStatus>("/api/pipeline/status"),
+  matches: (limit = 100) =>
+    http<{ total: number; jobs: Job[] }>(`/api/matches?limit=${limit}`),
 
   stats: () => http<Stats>("/api/stats"),
 

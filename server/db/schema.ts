@@ -66,6 +66,10 @@ export const applications = sqliteTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     tailoredDocId: integer("tailored_doc_id"),
+    // Optional "next step" the user schedules (interview, follow-up, deadline).
+    // Feeds the .ics download + Google Calendar link and the Kanban 📅 chip.
+    nextEventAt: text("next_event_at"),
+    nextEventTitle: text("next_event_title"),
   },
   (t) => ({
     jobIdx: uniqueIndex("applications_job_id_idx").on(t.jobId),
