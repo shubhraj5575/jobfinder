@@ -1,6 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { eq } from "drizzle-orm";
 import { createDb, type DbBundle } from "../db/index.ts";
-import { jobs, jobMatches, applications, tailoredDocs, resumeProfile } from "../db/schema.ts";
+import {
+  jobs,
+  jobMatches,
+  applications,
+  applicationEvents,
+  statusHistory,
+  tailoredDocs,
+  resumeProfile,
+} from "../db/schema.ts";
 import {
   selectCandidates,
   rolePatternsFrom,
@@ -136,18 +145,67 @@ describe("rolePatternsFrom", () => {
     expect(ROLE_SYNONYMS).not.toContain("analyst");
     expect(rolePatternsFrom()).not.toContain("analyst");
   });
+
+  it("includes the widened adjacent-role families (v7)", () => {
+    for (const syn of [
+      "product manager",
+      "program analyst",
+      "strategy analyst",
+      "consulting analyst",
+      "associate consultant",
+      "business operations",
+      "bizops",
+      "operations associate",
+      "management trainee",
+      "growth analyst",
+    ]) {
+      expect(ROLE_SYNONYMS).toContain(syn);
+      expect(rolePatternsFrom()).toContain(syn);
+    }
+  });
 });
 
 describe("selectCandidates", () => {
-  it("keeps only remote jobs whose title matches a target role", async () => {
+  it("keeps remote (or India) jobs whose title matches a target role", async () => {
     const ba = await seedJob({ title: "Junior Business Analyst" });
     const da = await seedJob({ title: "Business Data Analyst" });
-    await seedJob({ title: "Business Analyst", remote: false }); // onsite → out
+    // Onsite outside India → out (location "Remote" is the seed default).
+    await seedJob({ title: "Business Analyst", remote: false, location: "Austin, TX" });
     await seedJob({ title: "Frontend Engineer" }); // wrong role → out
 
     const res = await selectCandidates(bundle, 10);
     expect(res.candidates).toBe(2);
     expect(new Set(res.ids)).toEqual(new Set([ba, da]));
+  });
+
+  it("selects onsite India jobs but not onsite Indianapolis lookalikes", async () => {
+    const blr = await seedJob({
+      title: "Data Analyst",
+      remote: false,
+      location: "Bengaluru, India",
+    });
+    const remote = await seedJob({ title: "Data Analyst" }); // remote still in
+    await seedJob({ title: "Data Analyst", remote: false, location: "Indianapolis, IN" });
+    await seedJob({ title: "Data Analyst", remote: false, location: "Indiana, USA" });
+    await seedJob({ title: "Chef", remote: false, location: "Mumbai" }); // India, wrong role
+
+    const res = await selectCandidates(bundle, 10);
+    expect(new Set(res.ids)).toEqual(new Set([blr, remote]));
+    expect(res.candidates).toBe(2);
+  });
+
+  it("selects the widened synonym titles (growth analyst, associate consultant)", async () => {
+    const growth = await seedJob({ title: "Growth Analyst" });
+    const consultant = await seedJob({
+      title: "Associate Consultant",
+      remote: false,
+      location: "Gurgaon",
+    });
+    await seedJob({ title: "Frontend Engineer" }); // outside the family → out
+
+    const res = await selectCandidates(bundle, 10);
+    expect(new Set(res.ids)).toEqual(new Set([growth, consultant]));
+    expect(res.candidates).toBe(2);
   });
 
   it("excludes eligibility-blocked jobs and reports them as screenedOut", async () => {
@@ -327,9 +385,13 @@ describe("runPipeline — refresh + score", () => {
 });
 
 describe("runPipeline — auto-queue + auto-tailor", () => {
-  it("queues eligible high-scorers onto the board with an Apply next-step", async () => {
+  it("queues eligible high-scorers onto the board with an Apply deadline event", async () => {
     await seedProfile();
-    const hi = await seedJob({ title: "Business Analyst" });
+    const hi = await seedJob({
+      title: "Business Analyst",
+      deadline: "2026-07-20",
+      deadlineSource: "regex",
+    });
     await seedJob({ title: "Data Analyst" }); // will score below threshold? no — same provider
     const provider = autoProvider(85);
 
@@ -342,7 +404,31 @@ describe("runPipeline — auto-queue + auto-tailor", () => {
     expect(app.status).toBe("Saved");
     expect(app.notes).toMatch(/auto-queued/i);
     expect(app.nextEventTitle).toBe("Apply");
-    expect(app.nextEventAt).toBeTruthy();
+    expect(app.nextEventAt).toBe("2026-07-20");
+
+    const events = await bundle.db
+      .select()
+      .from(applicationEvents)
+      .where(eq(applicationEvents.applicationId, app.id))
+      .all();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "apply_deadline",
+      source: "pipeline",
+      at: "2026-07-20",
+    });
+
+    const history = await bundle.db
+      .select()
+      .from(statusHistory)
+      .where(eq(statusHistory.applicationId, app.id))
+      .all();
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      fromStatus: null,
+      toStatus: "Saved",
+      source: "pipeline",
+    });
   });
 
   it("does not queue low scores or LLM-ineligible matches", async () => {

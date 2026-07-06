@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { getProvider, PREFERENCE_ORDER } from "./index.ts";
 import { MockProvider } from "./mock.ts";
 
@@ -65,6 +65,74 @@ describe("getProvider selection + gating", () => {
     const p = getProvider()!;
     expect(typeof p.model).toBe("string");
     expect(p.model.length).toBeGreaterThan(0);
+  });
+});
+
+describe("gemini embed adapter", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Stub global fetch (postJson's only dependency) with a canned JSON body,
+   *  capturing each request's URL + parsed body for shape assertions. */
+  function stubFetch(responseBody: unknown) {
+    const calls: Array<{ url: string; body: any }> = [];
+    vi.stubGlobal("fetch", async (url: unknown, init: any) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify(responseBody), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    return calls;
+  }
+
+  function geminiWithKey() {
+    process.env.GEMINI_API_KEY = "test-key";
+    return getProvider()!;
+  }
+
+  it("POSTs one batchEmbedContents request per text and returns vectors in order", async () => {
+    const calls = stubFetch({
+      embeddings: [{ values: [1, 2, 3] }, { values: [4, 5, 6] }],
+    });
+    const p = geminiWithKey();
+    const vectors = await p.embed!(["first text", "second text"]);
+    expect(vectors).toEqual([
+      [1, 2, 3],
+      [4, 5, 6],
+    ]);
+    expect(calls).toHaveLength(1);
+    // Embedding endpoint/model — NOT the chat model.
+    expect(calls[0].url).toContain("models/text-embedding-004:batchEmbedContents");
+    expect(calls[0].url).toContain("key=test-key");
+    expect(calls[0].url).not.toContain("generateContent");
+    expect(calls[0].body.requests).toHaveLength(2);
+    expect(calls[0].body.requests[0]).toEqual({
+      model: "models/text-embedding-004",
+      content: { parts: [{ text: "first text" }] },
+    });
+  });
+
+  it("throws on embedding count mismatch", async () => {
+    stubFetch({ embeddings: [{ values: [1, 2] }] }); // one vector for two texts
+    const p = geminiWithKey();
+    await expect(p.embed!(["a", "b"])).rejects.toThrow(/count mismatch/);
+  });
+
+  it("throws when a vector has missing or empty values", async () => {
+    stubFetch({ embeddings: [{ values: [1, 2] }, { values: [] }] });
+    const p = geminiWithKey();
+    await expect(p.embed!(["a", "b"])).rejects.toThrow(/empty embedding values/);
+
+    stubFetch({ embeddings: [{}, { values: [1, 2] }] }); // values missing entirely
+    await expect(p.embed!(["a", "b"])).rejects.toThrow(/empty embedding values/);
+  });
+
+  it("embed is absent on non-Gemini providers", () => {
+    process.env.OPENAI_API_KEY = "x";
+    process.env.LLM_PROVIDER = "openai";
+    expect(getProvider()!.embed).toBeUndefined();
   });
 });
 

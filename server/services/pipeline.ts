@@ -9,13 +9,15 @@ import { scoreTopN, SCORE_BATCH_MAX } from "./scoring.ts";
 import { tailorJob } from "./tailoring.ts";
 import { getProfile } from "./profile.ts";
 import { screenJob } from "./eligibility.ts";
+import { indiaLocationSql } from "./geo.ts";
 import { getProvider, type LlmProvider } from "./llm/index.ts";
+import { createEvent, seedStatusHistory } from "./applicationEvents.ts";
 
 /**
- * The one-click pipeline: refresh sources → screen + pick remote jobs matching
- * MY target roles (profile-driven; unscored first) → AI-score them against the
- * resume profile → auto-queue eligible high-scorers onto the board (with an
- * "Apply" calendar event) → auto-tailor resume + cover letter for the best of
+ * The one-click pipeline: refresh sources → screen + pick remote/India jobs
+ * matching MY target roles (profile-driven; unscored first) → AI-score them
+ * against the resume profile → auto-queue eligible high-scorers onto the board
+ * (with an "Apply" calendar event) → auto-tailor resume + cover letter for the best of
  * them. State lives in a module-level singleton the UI polls; the run itself is
  * a plain promise so nothing is lost if the client navigates away mid-run.
  *
@@ -39,7 +41,7 @@ export interface PipelineStatus {
   startedAt: string | null;
   finishedAt: string | null;
   refresh: RefreshResult | null;
-  /** Appliable (non-blocked) remote role-matching jobs in the DB (the pool). */
+  /** Appliable (non-blocked) remote/India role-matching jobs in the DB (the pool). */
   candidates: number;
   /** Role-matching jobs the eligibility screen excluded (never sent to the LLM). */
   screenedOut: number;
@@ -124,6 +126,19 @@ export const ROLE_SYNONYMS: string[] = [
   "product owner",
   "associate product manager",
   "apm",
+  // v7 widening: adjacent families a BA/DA fresher credibly lands. Senior
+  // variants ("Senior Product Manager") are blocked by the regex eligibility
+  // screen, so LIKE-matching the broad family here is safe.
+  "product manager",
+  "program analyst",
+  "strategy analyst",
+  "consulting analyst",
+  "associate consultant",
+  "business operations",
+  "bizops",
+  "operations associate",
+  "management trainee",
+  "growth analyst",
 ];
 
 /**
@@ -174,10 +189,13 @@ export function _resetPipelineForTests(): void {
 }
 
 /**
- * Remote + role-title candidate jobs, minus eligibility-blocked ones, unscored
- * first, then newest. Rows never screened before (pre-upgrade fetches) are
- * regex-screened here once and persisted — free, no LLM. Returns the capped id
- * list plus pool sizes for the "X candidates (Y screened out)" UI copy.
+ * Remote or India-onsite role-title candidate jobs, minus eligibility-blocked
+ * ones, unscored first, then newest. The user applies to remote jobs anywhere
+ * plus onsite roles in India — geo matching is word-anchored so "Indianapolis"
+ * never sneaks in (see geo.ts). Rows never screened before (pre-upgrade
+ * fetches) are regex-screened here once and persisted — free, no LLM. Returns
+ * the capped id list plus pool sizes for the "X candidates (Y screened out)"
+ * UI copy.
  */
 export async function selectCandidates(
   bundle: DbBundle,
@@ -185,7 +203,7 @@ export async function selectCandidates(
   patterns: string[] = rolePatternsFrom()
 ): Promise<{ ids: number[]; candidates: number; screenedOut: number }> {
   const roleWhere = `(${patterns.map(() => "lower(j.title) LIKE ?").join(" OR ")})`;
-  const poolWhere = `j.remote = 1 AND ${roleWhere}`;
+  const poolWhere = `(j.remote = 1 OR ${indiaLocationSql("j.location")}) AND ${roleWhere}`;
   const args = patterns.map((p) => `%${p}%`);
 
   // Lazy backfill: screen pool rows that predate the eligibility columns.
@@ -241,11 +259,12 @@ const QUALIFY_WHERE = `
   AND coalesce(j.eligibility, '') != 'blocked'`;
 
 /** Auto-track qualifying matches not yet on the board: status Saved, an
- *  "Apply" next-step 24h out (lands on the calendar feed), and a note saying
- *  the pipeline queued it. Existing applications are never touched. */
+ *  apply_deadline event (job deadline when known, else 24h out), and a note
+ *  saying the pipeline queued it. Existing applications are never touched. */
 async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
   const res = await bundle.client.execute({
-    sql: `SELECT m.job_id id, m.match_score score, j.eligibility, j.eligibility_reason reason
+    sql: `SELECT m.job_id id, m.match_score score, j.eligibility, j.eligibility_reason reason,
+                 j.deadline deadline
           FROM job_matches m
           JOIN jobs j ON j.id = m.job_id
           LEFT JOIN applications a ON a.job_id = m.job_id
@@ -257,6 +276,7 @@ async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
 
   const now = new Date().toISOString();
   const applyBy = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+  let queued = 0;
   for (const r of res.rows) {
     const row = r as Record<string, unknown>;
     const note = [
@@ -265,7 +285,7 @@ async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
     ]
       .filter(Boolean)
       .join("\n");
-    await bundle.db
+    const app = await bundle.db
       .insert(applications)
       .values({
         jobId: Number(row.id),
@@ -273,13 +293,22 @@ async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
         notes: note,
         createdAt: now,
         updatedAt: now,
-        nextEventAt: applyBy,
-        nextEventTitle: "Apply",
       })
       .onConflictDoNothing()
-      .run();
+      .returning()
+      .get();
+    if (!app) continue;
+    await seedStatusHistory(bundle.db, app.id, "Saved", { source: "pipeline", at: now });
+    await createEvent(bundle.db, {
+      applicationId: app.id,
+      kind: "apply_deadline",
+      title: "Apply",
+      at: typeof row.deadline === "string" && row.deadline ? row.deadline : applyBy,
+      source: "pipeline",
+    });
+    queued++;
   }
-  return res.rows.length;
+  return queued;
 }
 
 /** Qualifying matches with no tailored docs yet, best first, capped. */
@@ -320,7 +349,7 @@ export async function runPipeline(
 
   try {
     if (opts.refresh !== false) {
-      status.refresh = await refresh(bundle.db, {
+      status.refresh = await refresh(bundle, {
         connectors: opts.connectors ?? pipelineConnectors(),
       });
     }

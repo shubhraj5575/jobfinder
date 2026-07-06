@@ -45,6 +45,16 @@ function scoreResponse(score: number) {
   });
 }
 
+function scoreResponseWithDeadline(score: number, deadline: string | null) {
+  return JSON.stringify({
+    score,
+    archetype: "ai_pm",
+    rationale: "Strong AI PM fit",
+    dimensions: {},
+    deadline,
+  });
+}
+
 let bundle: DbBundle;
 beforeEach(async () => {
   bundle = await createDb(":memory:");
@@ -89,6 +99,31 @@ describe("scoreJob — scoring + persistence", () => {
     expect(res!.provider).toBe("mock");
     expect(provider.calls).toBe(1);
     expect(await bundle.db.select().from(jobMatches).all()).toHaveLength(1);
+  });
+
+  it("writes an LLM deadline only when regex found none", async () => {
+    const id = await seedJob(bundle.db, { deadlineSource: "none", deadline: null });
+    await seedProfile(bundle.db);
+    await scoreJob(bundle.db, id, {
+      provider: new MockProvider(scoreResponseWithDeadline(82, "2026-07-30")),
+    });
+    let job = await bundle.db.select().from(jobs).where(eqId(jobs, id)).get();
+    expect(job?.deadline).toBe("2026-07-30");
+    expect(job?.deadlineSource).toBe("llm");
+
+    const regexId = await seedJob(bundle.db, {
+      sourceId: "regex",
+      dedupKey: "regex",
+      url: "https://x/regex",
+      deadline: "2026-07-20",
+      deadlineSource: "regex",
+    });
+    await scoreJob(bundle.db, regexId, {
+      provider: new MockProvider(scoreResponseWithDeadline(82, "2026-08-01")),
+    });
+    job = await bundle.db.select().from(jobs).where(eqId(jobs, regexId)).get();
+    expect(job?.deadline).toBe("2026-07-20");
+    expect(job?.deadlineSource).toBe("regex");
   });
 
   it("clamps the score into 0..100", async () => {
@@ -163,6 +198,52 @@ describe("scoreTopN + getMatchesFor", () => {
     const map = await getMatchesFor(bundle.db, [a, b]);
     expect(map.get(a)?.matchScore).toBe(88);
     expect(map.has(b)).toBe(false);
+  });
+});
+
+describe("scoring — expanded archetypes", () => {
+  it("buildPrompt lists the strategy_consulting and bizops_operations archetypes", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    let seenPrompt = "";
+    const provider = new MockProvider((prompt) => {
+      seenPrompt = prompt;
+      return scoreResponse(80);
+    });
+    await scoreJob(bundle.db, id, { provider });
+    expect(seenPrompt).toContain("strategy_consulting");
+    expect(seenPrompt).toContain("bizops_operations");
+    expect(seenPrompt).toContain('"deadline"');
+  });
+
+  it("parseScore accepts archetype: bizops_operations", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    const provider = new MockProvider(
+      JSON.stringify({
+        score: 77,
+        archetype: "bizops_operations",
+        rationale: "Ops fit",
+        dimensions: {},
+      })
+    );
+    const res = await scoreJob(bundle.db, id, { provider });
+    expect(res!.archetype).toBe("bizops_operations");
+  });
+
+  it("parseScore accepts archetype: strategy_consulting", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    const provider = new MockProvider(
+      JSON.stringify({
+        score: 77,
+        archetype: "strategy_consulting",
+        rationale: "Consulting fit",
+        dimensions: {},
+      })
+    );
+    const res = await scoreJob(bundle.db, id, { provider });
+    expect(res!.archetype).toBe("strategy_consulting");
   });
 });
 

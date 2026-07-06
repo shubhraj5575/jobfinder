@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   dedup_key TEXT NOT NULL,
   merge_key TEXT,
   eligibility TEXT,
-  eligibility_reason TEXT
+  eligibility_reason TEXT,
+  deadline TEXT,
+  deadline_source TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedup_key_idx ON jobs (dedup_key);
 CREATE INDEX IF NOT EXISTS jobs_source_idx ON jobs (source);
@@ -51,10 +53,82 @@ CREATE TABLE IF NOT EXISTS applications (
   updated_at TEXT NOT NULL,
   tailored_doc_id INTEGER,
   next_event_at TEXT,
-  next_event_title TEXT
+  next_event_title TEXT,
+  offer_salary TEXT,
+  offer_joining_date TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS applications_job_id_idx ON applications (job_id);
 CREATE INDEX IF NOT EXISTS applications_status_idx ON applications (status);
+
+CREATE TABLE IF NOT EXISTS application_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  at TEXT NOT NULL,
+  duration_minutes INTEGER,
+  notes TEXT,
+  source TEXT NOT NULL,
+  completed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS application_events_application_id_idx ON application_events (application_id);
+CREATE INDEX IF NOT EXISTS application_events_at_idx ON application_events (at);
+
+CREATE TABLE IF NOT EXISTS status_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  source TEXT NOT NULL,
+  note TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS status_history_application_id_idx ON status_history (application_id);
+
+CREATE TABLE IF NOT EXISTS emails (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id TEXT NOT NULL,
+  uid INTEGER NOT NULL,
+  mailbox TEXT NOT NULL,
+  from_address TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  classification TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  matched_application_id INTEGER REFERENCES applications (id) ON DELETE SET NULL,
+  needs_review INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS emails_message_id_idx ON emails (message_id);
+CREATE INDEX IF NOT EXISTS emails_matched_application_id_idx ON emails (matched_application_id);
+CREATE INDEX IF NOT EXISTS emails_needs_review_idx ON emails (needs_review);
+
+CREATE TABLE IF NOT EXISTS email_sync_state (
+  mailbox TEXT PRIMARY KEY,
+  uid_validity INTEGER,
+  last_uid INTEGER,
+  last_polled_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS apply_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+  ats_type TEXT NOT NULL,
+  apply_url TEXT NOT NULL,
+  status TEXT NOT NULL,
+  form_snapshot TEXT,
+  answers_used TEXT,
+  screenshot_path TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  submitted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS apply_attempts_application_id_idx ON apply_attempts (application_id);
+CREATE INDEX IF NOT EXISTS apply_attempts_status_idx ON apply_attempts (status);
 
 CREATE TABLE IF NOT EXISTS saved_searches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,7 +158,10 @@ CREATE TABLE IF NOT EXISTS tailored_docs (
   resume_markdown TEXT,
   cover_letter_markdown TEXT,
   match_score INTEGER,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  ats_score INTEGER,
+  ats_matched TEXT,
+  ats_missing TEXT
 );
 
 CREATE TABLE IF NOT EXISTS job_matches (
@@ -143,6 +220,16 @@ export async function migrate(client: Client): Promise<void> {
     await client.execute("ALTER TABLE jobs ADD COLUMN eligibility_reason TEXT");
   }
 
+  // Deadline-scan columns on jobs (2026-07/P2.1). NULL deadline_source =
+  // unscanned; deadline scanning itself is a later phase, so both columns
+  // stay NULL for every row here — no backfill.
+  if (!jobCols.has("deadline")) {
+    await client.execute("ALTER TABLE jobs ADD COLUMN deadline TEXT");
+  }
+  if (!jobCols.has("deadline_source")) {
+    await client.execute("ALTER TABLE jobs ADD COLUMN deadline_source TEXT");
+  }
+
   // LLM eligibility verdict columns on job_matches (2026-07); guarded like
   // applications below so partial test DBs are skipped.
   const matchInfo = await client.execute("PRAGMA table_info(job_matches)");
@@ -166,6 +253,165 @@ export async function migrate(client: Client): Promise<void> {
     }
     if (!appCols.has("next_event_title")) {
       await client.execute("ALTER TABLE applications ADD COLUMN next_event_title TEXT");
+    }
+    // Offer terms (2026-07/P2.1): free text, captured once status reaches Offer.
+    if (!appCols.has("offer_salary")) {
+      await client.execute("ALTER TABLE applications ADD COLUMN offer_salary TEXT");
+    }
+    if (!appCols.has("offer_joining_date")) {
+      await client.execute("ALTER TABLE applications ADD COLUMN offer_joining_date TEXT");
+    }
+  }
+
+  // application_events + status_history tables (2026-07/P2.1). Unconditional
+  // CREATE TABLE IF NOT EXISTS: fresh DBs already have them from SCHEMA_SQL
+  // (no-op here); pre-P2.1 DBs get them created here. SQLite allows creating a
+  // child table before its FK parent exists (checked at INSERT, not CREATE),
+  // so this is also safe to run against a bare jobs-only test DB.
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS application_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      at TEXT NOT NULL,
+      duration_minutes INTEGER,
+      notes TEXT,
+      source TEXT NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  await client.execute(
+    "CREATE INDEX IF NOT EXISTS application_events_application_id_idx ON application_events (application_id)"
+  );
+  await client.execute(
+    "CREATE INDEX IF NOT EXISTS application_events_at_idx ON application_events (at)"
+  );
+
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS status_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      source TEXT NOT NULL,
+      note TEXT,
+      at TEXT NOT NULL
+    )
+  `);
+  await client.execute(
+    "CREATE INDEX IF NOT EXISTS status_history_application_id_idx ON status_history (application_id)"
+  );
+
+  // Email ingestion tables (2026-07/P3). Created unconditionally and safe on
+  // bare jobs-only fixtures for the same reason as application_events.
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS emails (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id TEXT NOT NULL,
+      uid INTEGER NOT NULL,
+      mailbox TEXT NOT NULL,
+      from_address TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body_text TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      classification TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      matched_application_id INTEGER REFERENCES applications (id) ON DELETE SET NULL,
+      needs_review INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )
+  `);
+  await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS emails_message_id_idx ON emails (message_id)");
+  await client.execute(
+    "CREATE INDEX IF NOT EXISTS emails_matched_application_id_idx ON emails (matched_application_id)"
+  );
+  await client.execute("CREATE INDEX IF NOT EXISTS emails_needs_review_idx ON emails (needs_review)");
+
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS email_sync_state (
+      mailbox TEXT PRIMARY KEY,
+      uid_validity INTEGER,
+      last_uid INTEGER,
+      last_polled_at TEXT NOT NULL
+    )
+  `);
+
+  // Apply worker attempts (2026-07/P4).
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS apply_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+      ats_type TEXT NOT NULL,
+      apply_url TEXT NOT NULL,
+      status TEXT NOT NULL,
+      form_snapshot TEXT,
+      answers_used TEXT,
+      screenshot_path TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      submitted_at TEXT
+    )
+  `);
+  await client.execute(
+    "CREATE INDEX IF NOT EXISTS apply_attempts_application_id_idx ON apply_attempts (application_id)"
+  );
+  await client.execute("CREATE INDEX IF NOT EXISTS apply_attempts_status_idx ON apply_attempts (status)");
+
+  // Backfills (2026-07/P2.1): only meaningful once an `applications` table
+  // with rows to backfill exists — guarded like the column ALTERs above.
+  // Both are set-based INSERT...SELECT...WHERE NOT EXISTS so re-running
+  // migrate() never duplicates rows, and an application that already has
+  // events/history is left untouched.
+  if (appInfo.rows.length) {
+    const now = new Date().toISOString();
+
+    // One 'other' event per application with a scheduled next_event_at and no
+    // existing application_events row yet.
+    await client.execute({
+      sql: `
+        INSERT INTO application_events
+          (application_id, kind, title, at, source, completed, created_at, updated_at)
+        SELECT a.id, 'other', COALESCE(a.next_event_title, 'Next step'), a.next_event_at,
+               'backfill', 0, ?, ?
+        FROM applications a
+        WHERE a.next_event_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM application_events e WHERE e.application_id = a.id)
+      `,
+      args: [now, now],
+    });
+
+    // One seed status_history row (from_status NULL) per application with no
+    // existing status_history row yet.
+    await client.execute({
+      sql: `
+        INSERT INTO status_history (application_id, from_status, to_status, source, at)
+        SELECT a.id, NULL, a.status, 'backfill', COALESCE(a.updated_at, a.created_at, ?)
+        FROM applications a
+        WHERE NOT EXISTS (SELECT 1 FROM status_history h WHERE h.application_id = a.id)
+      `,
+      args: [now],
+    });
+  }
+
+  // ATS gate columns on tailored_docs (2026-07/P1.2); guarded like job_matches
+  // above so partial test DBs (or a DB predating tailored_docs) are skipped.
+  const tailoredInfo = await client.execute("PRAGMA table_info(tailored_docs)");
+  if (tailoredInfo.rows.length) {
+    const tailoredCols = new Set(
+      tailoredInfo.rows.map((c) => (c as Record<string, unknown>).name)
+    );
+    if (!tailoredCols.has("ats_score")) {
+      await client.execute("ALTER TABLE tailored_docs ADD COLUMN ats_score INTEGER");
+    }
+    if (!tailoredCols.has("ats_matched")) {
+      await client.execute("ALTER TABLE tailored_docs ADD COLUMN ats_matched TEXT");
+    }
+    if (!tailoredCols.has("ats_missing")) {
+      await client.execute("ALTER TABLE tailored_docs ADD COLUMN ats_missing TEXT");
     }
   }
 

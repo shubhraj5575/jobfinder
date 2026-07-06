@@ -1,4 +1,4 @@
-import type { CompleteOpts, LlmProvider } from "./types.ts";
+import type { CompleteOpts, EmbedOpts, LlmProvider } from "./types.ts";
 import { postJson } from "./http.ts";
 
 /**
@@ -11,6 +11,10 @@ export function geminiProvider(): LlmProvider {
   // gemini-2.0-flash was shut down). Override with GEMINI_MODEL if your tier
   // offers a newer one (e.g. gemini-3.5-flash / gemini-3.1-flash-lite).
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  // text-embedding-004: current free-tier Gemini embedding model (separate
+  // endpoint/model family from the chat models — do NOT reuse `model`).
+  // Override with GEMINI_EMBED_MODEL if your tier offers a newer one.
+  const embedModel = process.env.GEMINI_EMBED_MODEL || "text-embedding-004";
   return {
     name: "gemini",
     model,
@@ -39,6 +43,32 @@ export function geminiProvider(): LlmProvider {
       const text = parts.map((p: any) => p?.text ?? "").join("");
       if (!text) throw new Error("gemini: empty response");
       return text;
+    },
+    async embed(texts: string[], opts: EmbedOpts = {}): Promise<number[][]> {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${embedModel}:batchEmbedContents?key=${encodeURIComponent(
+        apiKey
+      )}`;
+      const data = await postJson(url, {
+        timeoutMs: opts.timeoutMs,
+        body: {
+          requests: texts.map((text) => ({
+            model: `models/${embedModel}`,
+            content: { parts: [{ text }] },
+          })),
+        },
+      });
+      const embeddings = data?.embeddings ?? [];
+      if (embeddings.length !== texts.length) {
+        throw new Error("gemini: embedding count mismatch");
+      }
+      return embeddings.map((e: any) => {
+        // Missing/empty values is a malformed response, not a usable vector —
+        // throw (symmetric with the count-mismatch throw) so callers degrade.
+        if (!Array.isArray(e?.values) || e.values.length === 0) {
+          throw new Error("gemini: empty embedding values");
+        }
+        return e.values;
+      });
     },
   };
 }

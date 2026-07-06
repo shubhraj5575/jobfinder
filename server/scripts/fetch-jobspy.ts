@@ -16,14 +16,14 @@ import { jobSpyConnectors, jittered } from "../connectors/jobspy.ts";
  */
 
 async function main() {
-  const { db } = await initDb();
+  const bundle = await initDb();
   const enabled = jobSpyConnectors.filter((c) => c.enabled()).map((c) => c.name);
   console.log(
     `[jobspy] ${jobSpyConnectors.length} boards configured; enabled: ${
       enabled.join(", ") || "none (is JobSpy installed? set JOBSPY_PYTHON)"
     }`
   );
-  const result = await refresh(db, { connectors: jittered(jobSpyConnectors) });
+  const result = await refresh(bundle, { connectors: jittered(jobSpyConnectors) });
   for (const s of result.sources) {
     console.log(
       `  ${s.label.padEnd(14)} ${s.status.padEnd(8)} ${s.count} jobs${

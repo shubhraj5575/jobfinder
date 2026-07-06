@@ -90,7 +90,6 @@ jobsRouter.get("/jobs/:id", async (req, res) => {
 
 // POST /api/refresh — pull all enabled sources now.
 jobsRouter.post("/refresh", async (_req, res) => {
-  const { db } = getDb();
-  const result = await refresh(db);
+  const result = await refresh(getDb());
   res.json(result);
 });

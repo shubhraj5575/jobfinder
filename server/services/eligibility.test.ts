@@ -60,6 +60,21 @@ describe("screenJob — hard blockers", () => {
     }
   });
 
+  it("blocks Group Product Manager but not plain Product Manager", () => {
+    const gpm = screenJob({ ...base, title: "Group Product Manager" });
+    expect(gpm.status).toBe("blocked");
+    expect(gpm.reasons.join(" ")).toMatch(/senior/i);
+
+    const pm = screenJob({ ...base, title: "Product Manager" });
+    expect(pm.status).toBe("pass");
+  });
+
+  it("phrase-scopes 'group': Group PM blocked, '… Group' org suffixes pass", () => {
+    expect(screenJob({ ...base, title: "Group PM" }).status).toBe("blocked");
+    expect(screenJob({ ...base, title: "Data Analyst, Payments Group" }).status).toBe("pass");
+    expect(screenJob({ ...base, title: "Data Analyst - Adani Group" }).status).toBe("pass");
+  });
+
   it("blocks jobs demanding 4+ years of experience", () => {
     for (const d of [
       "Minimum of 5 years of experience required.",

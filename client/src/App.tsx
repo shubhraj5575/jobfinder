@@ -23,8 +23,17 @@ import Companies from "./components/Companies";
 import ProfileEditor from "./components/ProfileEditor";
 import AnswerBank from "./components/AnswerBank";
 import Matches from "./components/Matches";
+import Inbox from "./components/Inbox";
 
-type View = "search" | "matches" | "board" | "stats" | "companies" | "profile" | "answers";
+type View =
+  | "search"
+  | "matches"
+  | "board"
+  | "inbox"
+  | "stats"
+  | "companies"
+  | "profile"
+  | "answers";
 
 export default function App() {
   const [view, setView] = useState<View>("search");
@@ -42,6 +51,7 @@ export default function App() {
   const [pipeline, setPipeline] = useState<PipelineStatus | null>(null);
   const [matchesReload, setMatchesReload] = useState(0);
   const [searchReload, setSearchReload] = useState(0);
+  const [applyReviewCount, setApplyReviewCount] = useState(0);
 
   const pipelineRunning = pipeline?.running ?? false;
 
@@ -60,14 +70,22 @@ export default function App() {
     []
   );
   const loadStats = useCallback(() => api.stats().then(setStats).catch(() => {}), []);
+  const loadApplyReviewCount = useCallback(async () => {
+    const [review, human] = await Promise.all([
+      api.applyAttempts({ status: "needs_review" }),
+      api.applyAttempts({ status: "needs_human" }),
+    ]);
+    setApplyReviewCount(review.length + human.length);
+  }, []);
 
   // Initial load (pipeline status too — resume the banner if a run is active).
   useEffect(() => {
     loadMeta();
     loadApplications();
     loadSaved();
+    loadApplyReviewCount();
     api.pipelineStatus().then(setPipeline).catch(() => {});
-  }, [loadMeta, loadApplications, loadSaved]);
+  }, [loadMeta, loadApplications, loadSaved, loadApplyReviewCount]);
 
   // Debounced search whenever filters change (searchReload = post-pipeline refetch).
   useEffect(() => {
@@ -111,13 +129,23 @@ export default function App() {
           setSearchReload((k) => k + 1);
           loadMeta();
           loadApplications();
+          loadApplyReviewCount();
         }
       } catch {
         /* transient poll failure — keep trying */
       }
     }, 2000);
     return () => clearInterval(t);
-  }, [pipelineRunning, loadMeta, loadApplications]);
+  }, [pipelineRunning, loadMeta, loadApplications, loadApplyReviewCount]);
+
+  // Slow idle poll so cron-triggered pipeline runs still surface in the banner.
+  useEffect(() => {
+    if (pipelineRunning) return;
+    const t = setInterval(() => {
+      api.pipelineStatus().then(setPipeline).catch(() => {});
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [pipelineRunning]);
 
   const handleRunPipeline = async (opts: { refresh?: boolean } = {}) => {
     try {
@@ -130,8 +158,11 @@ export default function App() {
 
   useEffect(() => {
     if (view === "stats") loadStats();
-    if (view === "board") loadApplications();
-  }, [view, loadStats, loadApplications]);
+    if (view === "board") {
+      loadApplications();
+      loadApplyReviewCount();
+    }
+  }, [view, loadStats, loadApplications, loadApplyReviewCount]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -277,9 +308,11 @@ export default function App() {
               onMove={handleStatusChange}
               onSelect={setSelected}
               onDelete={handleDelete}
+              applyReviewCount={applyReviewCount}
             />
           )}
           {view === "stats" && <StatsPanel stats={stats} />}
+          {view === "inbox" && <Inbox showToast={showToast} />}
           {view === "companies" && (
             <Companies onChanged={loadMeta} showToast={showToast} />
           )}
@@ -298,6 +331,10 @@ export default function App() {
         onTrack={handleTrack}
         onStatusChange={handleDrawerStatus}
         onUpdateApplication={handleDrawerPatch}
+        onApplicationChanged={() => {
+          loadApplications();
+          loadApplyReviewCount();
+        }}
       />
 
       {toast && (
@@ -363,6 +400,7 @@ function Header({
     { key: "search", label: "Search" },
     { key: "matches", label: "✨ Matches" },
     { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}` },
+    { key: "inbox", label: "Inbox" },
     { key: "stats", label: "Stats" },
     { key: "companies", label: "Companies" },
     { key: "profile", label: "Profile" },

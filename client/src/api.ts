@@ -1,10 +1,15 @@
 import type {
   ApplicationPatch,
+  ApplicationEvent,
+  ApplyAttempt,
+  ApplyAttemptStatus,
   ApplicationStatus,
   ApplicationWithJob,
   Application,
   AnswerBankRow,
   BoardType,
+  EmailRow,
+  EmailStatus,
   Filters,
   Job,
   JobMatch,
@@ -15,6 +20,7 @@ import type {
   RefreshResult,
   SavedSearch,
   Stats,
+  StatusHistory,
   TailoredDoc,
   WatchlistCompany,
 } from "./types";
@@ -73,6 +79,68 @@ export const api = {
   icsUrl: (id: number) => `/api/applications/${id}/calendar.ics`,
   /** Subscribable all-events feed — paste into Google/Apple "add calendar from URL". */
   calendarFeedUrl: () => `${window.location.origin}/api/calendar.ics`,
+  events: (applicationId: number) =>
+    http<ApplicationEvent[]>(`/api/applications/${applicationId}/events`),
+  createEvent: (
+    applicationId: number,
+    body: Pick<ApplicationEvent, "kind" | "title" | "at"> &
+      Partial<Pick<ApplicationEvent, "durationMinutes" | "notes">>
+  ) =>
+    http<ApplicationEvent>(`/api/applications/${applicationId}/events`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateEvent: (
+    id: number,
+    patch: Partial<Pick<ApplicationEvent, "kind" | "title" | "at" | "durationMinutes" | "notes" | "completed">>
+  ) =>
+    http<ApplicationEvent>(`/api/events/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteEvent: (id: number) =>
+    http<{ ok: true }>(`/api/events/${id}`, { method: "DELETE" }),
+  history: (applicationId: number) =>
+    http<StatusHistory[]>(`/api/applications/${applicationId}/history`),
+  emailStatus: () => http<EmailStatus>("/api/email/status"),
+  pollEmail: () =>
+    http<{
+      fetched: number;
+      inserted: number;
+      duplicates: number;
+      moved: number;
+      eventsCreated: number;
+      needsReview: number;
+    }>("/api/email/poll", { method: "POST" }),
+  emails: (filter: "review" | "all" = "review") =>
+    http<EmailRow[]>(`/api/emails?filter=${filter}`),
+  linkEmail: (id: number, body: { applicationId: number; move?: boolean }) =>
+    http<EmailRow>(`/api/emails/${id}/link`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  dismissEmail: (id: number) =>
+    http<EmailRow>(`/api/emails/${id}/dismiss`, { method: "POST" }),
+  createApplyAttempt: (applicationId: number, applyUrl?: string) =>
+    http<ApplyAttempt>(`/api/applications/${applicationId}/apply-attempts`, {
+      method: "POST",
+      body: JSON.stringify(applyUrl ? { applyUrl } : {}),
+    }),
+  applyAttempts: (params: { status?: ApplyAttemptStatus; applicationId?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (params.status) p.set("status", params.status);
+    if (params.applicationId) p.set("applicationId", String(params.applicationId));
+    return http<ApplyAttempt[]>(`/api/apply-attempts?${p.toString()}`);
+  },
+  applyAttemptScreenshotUrl: (id: number) => `/api/apply-attempts/${id}/screenshot`,
+  approveApplyAttempt: (id: number) =>
+    http<ApplyAttempt>(`/api/apply-attempts/${id}/approve`, { method: "POST" }),
+  cancelApplyAttempt: (id: number) =>
+    http<ApplyAttempt>(`/api/apply-attempts/${id}/cancel`, { method: "POST" }),
+  /** Direct download URLs for a tailored doc's exports (PDF/DOCX resume, PDF cover letter). */
+  resumePdfUrl: (docId: number) => `/api/tailored/${docId}/resume.pdf`,
+  resumeDocxUrl: (docId: number) => `/api/tailored/${docId}/resume.docx`,
+  coverLetterPdfUrl: (docId: number) => `/api/tailored/${docId}/cover-letter.pdf`,
 
   // --- One-click pipeline: fetch my roles → screen → score → queue → tailor ---
   runPipeline: (opts: { refresh?: boolean; limit?: number; auto?: boolean } = {}) =>
@@ -119,6 +187,14 @@ export const api = {
   getProfile: () => http<ProfileRow | null>("/api/profile"),
   saveProfile: (profile: Profile) =>
     http<ProfileRow>("/api/profile", { method: "PUT", body: JSON.stringify({ profile }) }),
+  /** dryRun preview (LLM parse, no save) — or, with `merged`, the confirm
+   *  path: persist the previewed merged profile exactly as approved (no
+   *  second LLM parse). `parsed`/`current` are only present on the preview. */
+  syncResume: (dryRun: boolean, merged?: Profile) =>
+    http<{ parsed?: Profile; merged: Profile; current?: Profile | null; saved?: ProfileRow }>(
+      "/api/profile/sync-resume",
+      { method: "POST", body: JSON.stringify(merged ? { dryRun, merged } : { dryRun }) }
+    ),
 
   // --- Phase 3: tailoring + answer bank ---
   tailor: (id: number) =>

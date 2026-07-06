@@ -24,6 +24,11 @@ export const TARGET_ROLES: string[] = [
   "Business Analyst",
   "Data Analyst",
   "Product Analyst",
+  // v7: two extra scrape queries only — the wider synonym net lives in
+  // pipeline.ts ROLE_SYNONYMS (free at selection time); every role added HERE
+  // costs scrape passes per board plus Adzuna API calls.
+  "Associate Product Manager",
+  "Operations Analyst",
 ];
 
 /** One scrape pass for a board: a geo/remote slice of the search. */

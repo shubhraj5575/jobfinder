@@ -53,6 +53,11 @@ export interface Job {
   match?: JobMatch | null;
   eligibility?: Eligibility | null;
   eligibilityReason?: string | null;
+  // P2.1: scanned deadline (ISO date/datetime) + how it was found.
+  // deadlineSource: null = unscanned, 'none' = scanned-nothing-found,
+  // 'regex'/'llm' = extracted. deadline scanning itself lands in a later phase.
+  deadline?: string | null;
+  deadlineSource?: "none" | "regex" | "llm" | null;
 }
 
 export type ApplicationStatus =
@@ -82,6 +87,9 @@ export interface Application {
   /** Scheduled next step (interview/follow-up/deadline) — feeds calendar + 📅 chips. */
   nextEventAt: string | null;
   nextEventTitle: string | null;
+  // P2.1: free-text offer terms, captured once status reaches "Offer".
+  offerSalary: string | null;
+  offerJoiningDate: string | null;
 }
 
 /** Fields the client may PATCH on an application. */
@@ -90,10 +98,93 @@ export interface ApplicationPatch {
   notes?: string | null;
   nextEventAt?: string | null;
   nextEventTitle?: string | null;
+  offerSalary?: string | null;
+  offerJoiningDate?: string | null;
 }
 
 export interface ApplicationWithJob extends Application {
   job: Job;
+  ghosted?: boolean;
+  daysInColumn?: number;
+  lastActivityAt?: string | null;
+}
+
+// P2.1: mirrors server/db/schema.ts EVENT_KINDS — keep both lists in sync.
+export type EventKind = "apply_deadline" | "follow_up" | "interview" | "offer_deadline" | "other";
+export type EventSource = "user" | "pipeline" | "email" | "worker" | "backfill";
+
+/** Per-application timeline entry (interview, deadline, follow-up). Wired to
+ *  the UI in P2.4; the events service/routes land in a later task. */
+export interface ApplicationEvent {
+  id: number;
+  applicationId: number;
+  kind: EventKind;
+  title: string;
+  at: string;
+  durationMinutes: number | null;
+  notes: string | null;
+  source: EventSource;
+  completed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StatusHistory {
+  id: number;
+  applicationId: number;
+  fromStatus: ApplicationStatus | null;
+  toStatus: ApplicationStatus;
+  source: EventSource;
+  note: string | null;
+  at: string;
+}
+
+export interface EmailRow {
+  id: number;
+  messageId: string;
+  uid: number;
+  mailbox: string;
+  fromAddress: string;
+  subject: string;
+  bodyText: string;
+  receivedAt: string;
+  classification: "rejection" | "offer" | "interview" | "applied_confirmation" | "other";
+  confidence: number;
+  matchedApplicationId: number | null;
+  needsReview: boolean;
+  createdAt: string;
+}
+
+export interface EmailStatus {
+  configured: boolean;
+  sync: { mailbox: string; uidValidity: number | null; lastUid: number | null; lastPolledAt: string }[];
+  counts: { total: number; review: number };
+}
+
+export type ApplyAttemptStatus =
+  | "queued"
+  | "filling"
+  | "needs_review"
+  | "approved"
+  | "submitting"
+  | "submitted"
+  | "failed"
+  | "needs_human"
+  | "cancelled";
+
+export interface ApplyAttempt {
+  id: number;
+  applicationId: number;
+  atsType: "greenhouse" | "lever" | "ashby";
+  applyUrl: string;
+  status: ApplyAttemptStatus;
+  formSnapshot: Record<string, unknown> | null;
+  answersUsed: Record<string, unknown> | null;
+  screenshotPath: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  submittedAt: string | null;
 }
 
 export interface Filters {
@@ -120,8 +211,9 @@ export const EMPTY_FILTERS: Filters = {
   hasSalary: false,
 };
 
-/** Search defaults: remote-first (the whole app is remote-job focused). */
-export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS, remote: "true" };
+/** Search defaults: no remote filter (India onsite jobs are in scope too — geo matching handles fit).
+ *  Currently identical to EMPTY_FILTERS; kept separate so future defaults have a home. */
+export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS };
 
 export type PipelineStage =
   | "idle"
@@ -163,7 +255,15 @@ export interface Meta {
   llm: { configured: boolean; provider: string | null };
 }
 
-export const ARCHETYPES = ["ai_pm", "pm_apm", "ai_engineer", "business_data_analyst"] as const;
+// Mirrors server/services/profile.ts ARCHETYPES — keep both lists in sync.
+export const ARCHETYPES = [
+  "ai_pm",
+  "pm_apm",
+  "ai_engineer",
+  "business_data_analyst",
+  "strategy_consulting",
+  "bizops_operations",
+] as const;
 export type Archetype = (typeof ARCHETYPES)[number];
 
 export const ARCHETYPE_LABELS: Record<Archetype, string> = {
@@ -171,6 +271,8 @@ export const ARCHETYPE_LABELS: Record<Archetype, string> = {
   pm_apm: "Product / Associate PM",
   ai_engineer: "AI Product Engineer",
   business_data_analyst: "Business / Data Analyst",
+  strategy_consulting: "Strategy / Consulting",
+  bizops_operations: "BizOps / Operations",
 };
 
 export interface ProfilePreferences {
@@ -213,6 +315,11 @@ export interface TailoredDoc {
   coverLetterMarkdown: string | null;
   matchScore: number | null;
   createdAt: string;
+  // P1.2: ATS gate score (pure keyword coverage) for the kept doc, + which
+  // keywords matched/were missing. NULL/absent = pre-P1.2 row.
+  atsScore: number | null;
+  atsMatched: string[] | null;
+  atsMissing: string[] | null;
 }
 
 export interface AnswerBankRow {

@@ -1,3 +1,9 @@
+/** Options for a single embed() call. */
+export interface EmbedOpts {
+  /** Per-call timeout override (ms) — mirrors CompleteOpts.timeoutMs. */
+  timeoutMs?: number;
+}
+
 /** Options for a single completion. JD/profile are truncated by callers. */
 export interface CompleteOpts {
   /** Hard cap on output tokens (enforced on every call — free-tier guardrail). */
@@ -23,4 +29,11 @@ export interface LlmProvider {
   isConfigured(): boolean;
   /** Run one completion; returns the model's text. Throws on HTTP/parse error. */
   complete(prompt: string, opts?: CompleteOpts): Promise<string>;
+  /**
+   * OPTIONAL batch embedding — returns one vector per input text, same order.
+   * Only implemented where the vendor offers an embedding endpoint (Gemini).
+   * Callers (e.g. ats.ts) must treat a missing embed(), a throw, or malformed
+   * output as "no embedding available" and degrade gracefully — never hard-fail.
+   */
+  embed?(texts: string[], opts?: EmbedOpts): Promise<number[][]>;
 }

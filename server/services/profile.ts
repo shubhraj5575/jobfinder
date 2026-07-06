@@ -3,7 +3,15 @@ import { eq } from "drizzle-orm";
 import type { DbHandle } from "../db/index.ts";
 import { resumeProfile } from "../db/schema.ts";
 
-export const ARCHETYPES = ["ai_pm", "pm_apm", "ai_engineer", "business_data_analyst"] as const;
+// Mirrored in client/src/types.ts — keep both lists in sync.
+export const ARCHETYPES = [
+  "ai_pm",
+  "pm_apm",
+  "ai_engineer",
+  "business_data_analyst",
+  "strategy_consulting",
+  "bizops_operations",
+] as const;
 
 const Experience = z.object({
   company: z.string().default(""),

@@ -7,8 +7,8 @@ import { refresh } from "../services/refresh.ts";
  * Shares the same connectors + DB as the server.
  */
 async function main() {
-  const { db } = await initDb();
-  const result = await refresh(db);
+  const bundle = await initDb();
+  const result = await refresh(bundle);
   for (const s of result.sources) {
     console.log(`  ${s.label.padEnd(12)} ${s.status.padEnd(8)} ${s.count} jobs${s.error ? ` — ${s.error}` : ""}`);
   }

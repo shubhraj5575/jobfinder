@@ -45,9 +45,11 @@ const BLOCKERS: [string, RegExp][] = [
   ["explicitly US-only", /\b(usa?|united\s+states)\s+only\b|\bonly\s+open\s+to\s+.{0,20}(usa?|united\s+states)/i],
 ];
 
-/** Senior-level title words a fresher can't apply for ("lead gen" excluded). */
+/** Senior-level title words a fresher can't apply for ("lead gen" excluded).
+ *  "group" is phrase-scoped to Group (Product) Manager/PM — a bare \bgroup\b
+ *  would block "Data Analyst, Payments Group" / "… - Adani Group". */
 const SENIOR_TITLE =
-  /\b(senior|sr\.?|staff|principal|director|head|vp|vice\s+president|chief)\b|\blead\b(?!\s*(gen\b|generation))/i;
+  /\b(senior|sr\.?|staff|principal|director|head|vp|vice\s+president|chief)\b|\blead\b(?!\s*(gen\b|generation))|\bgroup\s+(product\s+)?(manager|pm)\b/i;
 
 /** Explicit minimum-experience phrasings; the number is capture group 1. */
 const MIN_YEARS_PATTERNS: RegExp[] = [

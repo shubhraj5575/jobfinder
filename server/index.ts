@@ -13,7 +13,12 @@ import { scoringRouter } from "./routes/scoring.ts";
 import { answerBankRouter } from "./routes/answerBank.ts";
 import { tailoringRouter } from "./routes/tailoring.ts";
 import { pipelineRouter } from "./routes/pipeline.ts";
+import { exportsRouter } from "./routes/exports.ts";
+import { eventsRouter } from "./routes/events.ts";
+import { emailRouter } from "./routes/email.ts";
+import { applyAttemptsRouter } from "./routes/applyAttempts.ts";
 import { ensureDefaultSavedSearches } from "./services/defaults.ts";
+import { startScheduler } from "./services/scheduler.ts";
 
 const isProd = process.env.NODE_ENV === "production";
 // In prod, Express is the only server and owns the public PORT. In dev, Vite is
@@ -30,9 +35,11 @@ app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 
 // Ensure the DB + schema exist before serving (libSQL/Turso init is async).
-const { db } = await initDb();
+const bundle = await initDb();
+const { db } = bundle;
 // First run only: seed the remote PM / AI PM / BA saved-search presets.
 await ensureDefaultSavedSearches(db);
+startScheduler(bundle);
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.use("/api", jobsRouter);
@@ -44,6 +51,10 @@ app.use("/api", scoringRouter);
 app.use("/api", answerBankRouter);
 app.use("/api", tailoringRouter);
 app.use("/api", pipelineRouter);
+app.use("/api", exportsRouter);
+app.use("/api", eventsRouter);
+app.use("/api", emailRouter);
+app.use("/api", applyAttemptsRouter);
 
 // Serve the built SPA in production. In dev, Vite serves it and proxies /api.
 if (isProd) {
