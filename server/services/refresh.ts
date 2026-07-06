@@ -29,30 +29,47 @@ interface RefreshOpts {
 /** Max rows per `client.batch()` call — keeps each transaction small/fast. */
 export const UPSERT_CHUNK_SIZE = 100;
 
-/** Insert column order shared by every row's placeholders + args. */
-const COLUMNS = [
-  "source",
-  "source_id",
-  "title",
-  "company",
-  "location",
-  "remote",
-  "tags",
-  "category",
-  "employment_type",
-  "salary_min",
-  "salary_max",
-  "salary_currency",
-  "salary_raw",
-  "url",
-  "description",
-  "posted_at",
-  "fetched_at",
-  "dedup_key",
-  "merge_key",
-  "eligibility",
-  "eligibility_reason",
-] as const;
+/** Values computed per row before serialization (not on NormalizedJob itself). */
+interface RowCtx {
+  fetchedAt: string;
+  dedupKey: string;
+  mergeKey: string;
+  eligibility: string;
+  eligibilityReason: string | null;
+}
+
+/**
+ * The single source of truth for the raw upsert: each entry pairs a snake_case
+ * column name with the extractor producing its bound value. COLUMNS,
+ * placeholders, UPDATE_COLUMNS, and per-row args are all derived from this
+ * array, so adding a column is a one-line change that cannot misalign
+ * name/value order.
+ */
+const COLUMN_SPECS: { col: string; val: (j: NormalizedJob, ctx: RowCtx) => InValue }[] = [
+  { col: "source", val: (j) => j.source },
+  { col: "source_id", val: (j) => j.sourceId },
+  { col: "title", val: (j) => j.title },
+  { col: "company", val: (j) => j.company },
+  { col: "location", val: (j) => j.location },
+  { col: "remote", val: (j) => (j.remote ? 1 : 0) },
+  { col: "tags", val: (j) => JSON.stringify(j.tags) },
+  { col: "category", val: (j) => j.category },
+  { col: "employment_type", val: (j) => j.employmentType },
+  { col: "salary_min", val: (j) => j.salaryMin },
+  { col: "salary_max", val: (j) => j.salaryMax },
+  { col: "salary_currency", val: (j) => j.salaryCurrency },
+  { col: "salary_raw", val: (j) => j.salaryRaw },
+  { col: "url", val: (j) => j.url },
+  { col: "description", val: (j) => j.description },
+  { col: "posted_at", val: (j) => j.postedAt },
+  { col: "fetched_at", val: (_j, ctx) => ctx.fetchedAt },
+  { col: "dedup_key", val: (_j, ctx) => ctx.dedupKey },
+  { col: "merge_key", val: (_j, ctx) => ctx.mergeKey },
+  { col: "eligibility", val: (_j, ctx) => ctx.eligibility },
+  { col: "eligibility_reason", val: (_j, ctx) => ctx.eligibilityReason },
+];
+
+const COLUMNS = COLUMN_SPECS.map((s) => s.col);
 
 /**
  * Columns refreshed on conflict — everything mutable. Identity columns
@@ -78,32 +95,14 @@ function prepareRow(j: NormalizedJob, fetchedAt: string): PreparedRow {
   const mergeKey = buildMergeKey({ company: j.company, title: j.title });
   // Free regex eligibility pre-screen — 'blocked' rows never reach the LLM.
   const screen = screenJob({ title: j.title, location: j.location, description: j.description });
-  const eligibilityReason = screen.reasons.join("; ") || null;
-
-  const args: InValue[] = [
-    j.source,
-    j.sourceId,
-    j.title,
-    j.company,
-    j.location,
-    j.remote ? 1 : 0,
-    JSON.stringify(j.tags),
-    j.category,
-    j.employmentType,
-    j.salaryMin,
-    j.salaryMax,
-    j.salaryCurrency,
-    j.salaryRaw,
-    j.url,
-    j.description,
-    j.postedAt,
+  const ctx: RowCtx = {
     fetchedAt,
     dedupKey,
     mergeKey,
-    screen.status,
-    eligibilityReason,
-  ];
-  return { dedupKey, args };
+    eligibility: screen.status,
+    eligibilityReason: screen.reasons.join("; ") || null,
+  };
+  return { dedupKey, args: COLUMN_SPECS.map((s) => s.val(j, ctx)) };
 }
 
 /**
@@ -112,6 +111,13 @@ function prepareRow(j: NormalizedJob, fetchedAt: string): PreparedRow {
  * "error", and neither stops the rest. Re-running is idempotent (upsert on
  * dedup_key). Rows are batched via raw `client.batch()` in chunks of
  * UPSERT_CHUNK_SIZE for performance against remote (Turso) databases.
+ *
+ * Partial-write semantics: each chunk is its own transaction, so a connector
+ * that errors mid-run may have already committed earlier chunks. Those rows
+ * are individually complete (all columns written) and self-heal on the next
+ * refresh via the upsert. `count`/`totalUpserted` credit only connectors that
+ * finished all their chunks — an errored connector reports count 0 even if
+ * some of its chunks landed.
  */
 export async function refresh(
   bundle: DbBundle,
@@ -141,7 +147,6 @@ export async function refresh(
 
       for (let i = 0; i < rows.length; i += UPSERT_CHUNK_SIZE) {
         const chunk = rows.slice(i, i + UPSERT_CHUNK_SIZE);
-        if (chunk.length === 0) continue;
         await client.batch(
           chunk.map((row) => ({ sql: INSERT_SQL, args: row.args })),
           "write"

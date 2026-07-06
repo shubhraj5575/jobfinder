@@ -193,6 +193,17 @@ describe("refresh — batched upsert", () => {
     expect(await rowCount()).toBe(N);
   });
 
+  it("round-trips boolean/json column modes: raw-SQL write reads back through drizzle", async () => {
+    const c = fakeConnector("fake", [
+      job({ sourceId: "1", url: "https://remotive.com/a", remote: true, tags: ["python", "remote"] }),
+    ]);
+    await refresh(bundle, { connectors: [c] });
+    const rows = await bundle.db.select().from(jobs).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].remote).toBe(true);
+    expect(rows[0].tags).toEqual(["python", "remote"]);
+  });
+
   it("does not call client.batch when a connector yields zero jobs", async () => {
     const c = fakeConnector("empty", []);
     let batchCalls = 0;
