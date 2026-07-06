@@ -63,6 +63,48 @@ async function appColExists(client: Client, col: string): Promise<boolean> {
   );
 }
 
+/** Build a pre-P2.1 ("old") applications table: post-calendar shape (has
+ *  next_event_at/next_event_title) but lacks offer_salary/offer_joining_date
+ *  and the application_events/status_history tables. Two rows: one with a
+ *  scheduled next event + title, one with neither. */
+async function oldDbPreP2(): Promise<Client> {
+  const client = await oldDb();
+  await client.execute(`
+    CREATE TABLE applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Saved',
+      notes TEXT,
+      applied_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      tailored_doc_id INTEGER,
+      next_event_at TEXT,
+      next_event_title TEXT
+    );
+  `);
+  await client.execute(
+    "INSERT INTO applications (job_id, status, created_at, updated_at, next_event_at, next_event_title) VALUES (1, 'Applied', 't1', 'u1', '2026-07-10T09:00:00.000Z', 'Phone screen')"
+  );
+  await client.execute(
+    "INSERT INTO applications (job_id, status, created_at, updated_at, next_event_at, next_event_title) VALUES (2, 'Saved', 't2', 'u2', NULL, NULL)"
+  );
+  return client;
+}
+
+async function tableExists(client: Client, table: string): Promise<boolean> {
+  const r = await client.execute({
+    sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    args: [table],
+  });
+  return r.rows.length > 0;
+}
+
+async function indexExists(client: Client, table: string, index: string): Promise<boolean> {
+  const r = await client.execute(`PRAGMA index_list(${table})`);
+  return r.rows.some((row: any) => row.name === index);
+}
+
 /** Build a pre-P1.2 ("old") tailored_docs table alongside jobs, without the
  *  ats_score/ats_matched/ats_missing columns. */
 async function oldDbWithTailoredDocs(): Promise<Client> {
@@ -206,5 +248,222 @@ describe("migrate", () => {
     await migrate(client);
     await expect(migrate(client)).resolves.toBeUndefined();
     expect(await tailoredColExists(client, "ats_score")).toBe(true);
+  });
+});
+
+describe("migrate: P2.1 application_events + status_history + deadline/offer columns", () => {
+  it("adds deadline/deadline_source to a pre-P2.1 jobs table", async () => {
+    const client = await oldDb();
+    expect(await colExists(client, "deadline")).toBe(false);
+    expect(await colExists(client, "deadline_source")).toBe(false);
+
+    await migrate(client);
+
+    expect(await colExists(client, "deadline")).toBe(true);
+    expect(await colExists(client, "deadline_source")).toBe(true);
+    const rows = (await client.execute("SELECT deadline, deadline_source FROM jobs")).rows as any;
+    for (const r of rows) {
+      expect(r.deadline).toBeNull();
+      expect(r.deadline_source).toBeNull();
+    }
+  });
+
+  it("adds offer_salary/offer_joining_date to a pre-P2.1 applications table", async () => {
+    const client = await oldDbPreP2();
+    expect(await appColExists(client, "offer_salary")).toBe(false);
+    expect(await appColExists(client, "offer_joining_date")).toBe(false);
+
+    await migrate(client);
+
+    expect(await appColExists(client, "offer_salary")).toBe(true);
+    expect(await appColExists(client, "offer_joining_date")).toBe(true);
+    const rows = (
+      await client.execute("SELECT offer_salary, offer_joining_date FROM applications")
+    ).rows as any;
+    for (const r of rows) {
+      expect(r.offer_salary).toBeNull();
+      expect(r.offer_joining_date).toBeNull();
+    }
+  });
+
+  it("creates application_events and status_history tables with their indexes", async () => {
+    const client = await oldDbPreP2();
+    expect(await tableExists(client, "application_events")).toBe(false);
+    expect(await tableExists(client, "status_history")).toBe(false);
+
+    await migrate(client);
+
+    expect(await tableExists(client, "application_events")).toBe(true);
+    expect(await tableExists(client, "status_history")).toBe(true);
+    expect(await indexExists(client, "application_events", "application_events_application_id_idx")).toBe(
+      true
+    );
+    expect(await indexExists(client, "application_events", "application_events_at_idx")).toBe(true);
+    expect(await indexExists(client, "status_history", "status_history_application_id_idx")).toBe(
+      true
+    );
+  });
+
+  it("tolerates a bare jobs-only DB (no applications table) when creating the new tables", async () => {
+    const bare = await oldDb();
+    await expect(migrate(bare)).resolves.toBeUndefined();
+    expect(await tableExists(bare, "application_events")).toBe(true);
+    expect(await tableExists(bare, "status_history")).toBe(true);
+  });
+
+  it("backfills exactly one 'other' event for the application with next_event_at, none for the other", async () => {
+    const client = await oldDbPreP2();
+
+    await migrate(client);
+
+    const events = (
+      await client.execute(
+        "SELECT application_id, kind, title, at, source, completed FROM application_events ORDER BY application_id"
+      )
+    ).rows as any[];
+    expect(events).toHaveLength(1);
+    expect(events[0].application_id).toBe(1);
+    expect(events[0].kind).toBe("other");
+    expect(events[0].title).toBe("Phone screen");
+    expect(events[0].at).toBe("2026-07-10T09:00:00.000Z");
+    expect(events[0].source).toBe("backfill");
+    expect(events[0].completed).toBe(0);
+  });
+
+  it("backfills a title fallback of 'Next step' when next_event_title is NULL", async () => {
+    const client = await oldDb();
+    await client.execute(`
+      CREATE TABLE applications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Saved',
+        notes TEXT,
+        applied_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        tailored_doc_id INTEGER,
+        next_event_at TEXT,
+        next_event_title TEXT
+      );
+    `);
+    await client.execute(
+      "INSERT INTO applications (job_id, status, created_at, updated_at, next_event_at, next_event_title) VALUES (1, 'Applied', 't', 'u', '2026-07-11T00:00:00.000Z', NULL)"
+    );
+
+    await migrate(client);
+
+    const row = (
+      await client.execute("SELECT title FROM application_events")
+    ).rows[0] as any;
+    expect(row.title).toBe("Next step");
+  });
+
+  it("backfills one seed status_history row per application (NULL from_status, current to_status)", async () => {
+    const client = await oldDbPreP2();
+
+    await migrate(client);
+
+    const rows = (
+      await client.execute(
+        "SELECT application_id, from_status, to_status, source, at FROM status_history ORDER BY application_id"
+      )
+    ).rows as any[];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].application_id).toBe(1);
+    expect(rows[0].from_status).toBeNull();
+    expect(rows[0].to_status).toBe("Applied");
+    expect(rows[0].source).toBe("backfill");
+    expect(rows[0].at).toBe("u1"); // COALESCE(updated_at, created_at, now)
+    expect(rows[1].application_id).toBe(2);
+    expect(rows[1].from_status).toBeNull();
+    expect(rows[1].to_status).toBe("Saved");
+  });
+
+  it("re-running migrate() does not duplicate backfilled events or history rows", async () => {
+    const client = await oldDbPreP2();
+    await migrate(client);
+    await expect(migrate(client)).resolves.toBeUndefined();
+
+    const eventCount = (
+      await client.execute("SELECT COUNT(*) n FROM application_events")
+    ).rows[0] as any;
+    const historyCount = (
+      await client.execute("SELECT COUNT(*) n FROM status_history")
+    ).rows[0] as any;
+    expect(eventCount.n).toBe(1);
+    expect(historyCount.n).toBe(2);
+  });
+
+  it("leaves an application that already has events/history untouched by the backfill", async () => {
+    const client = await oldDbPreP2();
+    // Application 1 QUALIFIES for the event backfill (has next_event_at), but
+    // already has a user-authored event and history row before migrate() ever
+    // runs (tables must be created manually here since this old fixture
+    // predates them). The NOT EXISTS guard — not the next_event_at predicate —
+    // is what must protect it.
+    await client.execute(`
+      CREATE TABLE application_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        at TEXT NOT NULL,
+        duration_minutes INTEGER,
+        notes TEXT,
+        source TEXT NOT NULL,
+        completed INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    await client.execute(`
+      CREATE TABLE status_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id INTEGER NOT NULL,
+        from_status TEXT,
+        to_status TEXT NOT NULL,
+        source TEXT NOT NULL,
+        note TEXT,
+        at TEXT NOT NULL
+      );
+    `);
+    await client.execute(
+      "INSERT INTO application_events (application_id, kind, title, at, source, completed, created_at, updated_at) VALUES (1, 'interview', 'Onsite', '2026-08-01T00:00:00.000Z', 'user', 0, 't', 't')"
+    );
+    await client.execute(
+      "INSERT INTO status_history (application_id, from_status, to_status, source, at) VALUES (1, 'Saved', 'Applied', 'user', 't')"
+    );
+
+    await migrate(client);
+
+    // App 1 qualified for both backfills (next_event_at set, no prior guard
+    // trip) but already had rows — no 'backfill' row was added for it.
+    const events = (
+      await client.execute(
+        "SELECT application_id, source FROM application_events WHERE application_id = 1"
+      )
+    ).rows as any[];
+    expect(events).toHaveLength(1);
+    expect(events[0].source).toBe("user");
+
+    const history = (
+      await client.execute(
+        "SELECT application_id, source FROM status_history WHERE application_id = 1"
+      )
+    ).rows as any[];
+    expect(history).toHaveLength(1);
+    expect(history[0].source).toBe("user");
+
+    // App 2 (no next_event_at, no pre-existing rows) still gets its seed
+    // status_history row but no event (it never qualified for that backfill).
+    const app2Events = (
+      await client.execute("SELECT * FROM application_events WHERE application_id = 2")
+    ).rows;
+    expect(app2Events).toHaveLength(0);
+    const app2History = (
+      await client.execute("SELECT to_status FROM status_history WHERE application_id = 2")
+    ).rows as any[];
+    expect(app2History).toHaveLength(1);
+    expect(app2History[0].to_status).toBe("Saved");
   });
 });

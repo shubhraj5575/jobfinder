@@ -39,6 +39,13 @@ export const jobs = sqliteTable(
     // 'blocked' rows are never sent to the LLM scorer.
     eligibility: text("eligibility").$type<"pass" | "review" | "blocked">(),
     eligibilityReason: text("eligibility_reason"),
+    // P2.1: scanned application/posting deadline (ISO date or datetime). NULL
+    // forever until something scans for it (see deadlineSource below).
+    deadline: text("deadline"),
+    // Semantics: NULL = unscanned (default for all rows, incl. backfilled ones —
+    // deadline scanning is out of scope for P2.1); 'none' = scanned, nothing
+    // found; 'regex' = extracted via regex pass; 'llm' = extracted via LLM pass.
+    deadlineSource: text("deadline_source").$type<"none" | "regex" | "llm">(),
   },
   (t) => ({
     dedupKeyIdx: uniqueIndex("jobs_dedup_key_idx").on(t.dedupKey),
@@ -75,6 +82,9 @@ export const applications = sqliteTable(
     // Feeds the .ics download + Google Calendar link and the Kanban 📅 chip.
     nextEventAt: text("next_event_at"),
     nextEventTitle: text("next_event_title"),
+    // P2.1: free-text offer terms captured once status reaches "Offer".
+    offerSalary: text("offer_salary"),
+    offerJoiningDate: text("offer_joining_date"),
   },
   (t) => ({
     jobIdx: uniqueIndex("applications_job_id_idx").on(t.jobId),
@@ -123,6 +133,68 @@ export const tailoredDocs = sqliteTable("tailored_docs", {
   atsMatched: text("ats_matched", { mode: "json" }).$type<string[]>(),
   atsMissing: text("ats_missing", { mode: "json" }).$type<string[]>(),
 });
+
+/** P2.1: source of an application_events/status_history row — who/what wrote it. */
+export const EVENT_SOURCES = ["user", "pipeline", "email", "worker", "backfill"] as const;
+export type EventSource = (typeof EVENT_SOURCES)[number];
+
+/** P2.1: kind of a scheduled/logged application event. */
+export const EVENT_KINDS = [
+  "apply_deadline",
+  "follow_up",
+  "interview",
+  "offer_deadline",
+  "other",
+] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+/** P2.1: per-application timeline of scheduled/completed events (interviews,
+ * deadlines, follow-ups). Superset of the applications.next_event_at/title
+ * denormalized mirror — P2.2 wires syncNextEvent to keep that mirror in sync
+ * with the soonest incomplete event here. */
+export const applicationEvents = sqliteTable(
+  "application_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    applicationId: integer("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<EventKind>().notNull(),
+    title: text("title").notNull(),
+    at: text("at").notNull(),
+    durationMinutes: integer("duration_minutes"),
+    notes: text("notes"),
+    source: text("source").$type<EventSource>().notNull(),
+    completed: integer("completed", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    applicationIdx: index("application_events_application_id_idx").on(t.applicationId),
+    atIdx: index("application_events_at_idx").on(t.at),
+  })
+);
+
+/** P2.1: append-only audit trail of application status transitions. Seeded
+ * once per application (from_status NULL) so every application has at least
+ * one row; each later PATCH-driven status change appends another. */
+export const statusHistory = sqliteTable(
+  "status_history",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    applicationId: integer("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    fromStatus: text("from_status"),
+    toStatus: text("to_status").notNull(),
+    source: text("source").$type<EventSource>().notNull(),
+    note: text("note"),
+    at: text("at").notNull(),
+  },
+  (t) => ({
+    applicationIdx: index("status_history_application_id_idx").on(t.applicationId),
+  })
+);
 
 /** One scored dimension of a job↔profile match (0..100 + a short note). */
 export interface MatchDimension {
@@ -185,3 +257,7 @@ export type SavedSearch = typeof savedSearches.$inferSelect;
 export type JobMatch = typeof jobMatches.$inferSelect;
 export type AnswerBankRow = typeof answerBank.$inferSelect;
 export type TailoredDoc = typeof tailoredDocs.$inferSelect;
+export type ApplicationEvent = typeof applicationEvents.$inferSelect;
+export type NewApplicationEvent = typeof applicationEvents.$inferInsert;
+export type StatusHistoryRow = typeof statusHistory.$inferSelect;
+export type NewStatusHistoryRow = typeof statusHistory.$inferInsert;

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createDb } from "./index.ts";
+import { applicationEvents, applications, jobs, statusHistory } from "./schema.ts";
 
 async function columns(client: any, table: string): Promise<string[]> {
   return (await client.execute(`PRAGMA table_info(${table})`)).rows.map(
@@ -79,5 +81,170 @@ describe("calendar columns on applications", () => {
     ).rows[0] as any;
     expect(row.next_event_at).toBe("2026-07-04T10:00:00.000Z");
     expect(row.next_event_title).toBe("Follow up");
+  });
+});
+
+describe("P2.1: application_events + status_history + deadline/offer columns", () => {
+  it("fresh schema includes deadline/deadline_source on jobs and offer_salary/offer_joining_date on applications", async () => {
+    const { client } = await createDb(":memory:");
+    const jobCols = await columns(client, "jobs");
+    expect(jobCols).toContain("deadline");
+    expect(jobCols).toContain("deadline_source");
+    const appCols = await columns(client, "applications");
+    expect(appCols).toContain("offer_salary");
+    expect(appCols).toContain("offer_joining_date");
+  });
+
+  it("creates application_events and status_history with an index on application_id", async () => {
+    const { client } = await createDb(":memory:");
+    const eventCols = await columns(client, "application_events");
+    for (const c of [
+      "id", "application_id", "kind", "title", "at", "duration_minutes",
+      "notes", "source", "completed", "created_at", "updated_at",
+    ]) {
+      expect(eventCols).toContain(c);
+    }
+    const historyCols = await columns(client, "status_history");
+    for (const c of ["id", "application_id", "from_status", "to_status", "source", "note", "at"]) {
+      expect(historyCols).toContain(c);
+    }
+    const eventIdx = await indexes(client, "application_events");
+    expect(eventIdx.some((i) => i.name === "application_events_application_id_idx")).toBe(true);
+    expect(eventIdx.some((i) => i.name === "application_events_at_idx")).toBe(true);
+    const historyIdx = await indexes(client, "status_history");
+    expect(historyIdx.some((i) => i.name === "status_history_application_id_idx")).toBe(true);
+  });
+
+  it("rejects an application_events insert whose application_id has no parent application row (FK)", async () => {
+    const { client } = await createDb(":memory:");
+    await expect(
+      client.execute(
+        "INSERT INTO application_events (application_id, kind, title, at, source, created_at, updated_at) VALUES (999, 'other', 'Ghost', 't', 'backfill', 't', 't')"
+      )
+    ).rejects.toThrow();
+  });
+
+  it("rejects a status_history insert whose application_id has no parent application row (FK)", async () => {
+    const { client } = await createDb(":memory:");
+    await expect(
+      client.execute(
+        "INSERT INTO status_history (application_id, to_status, source, at) VALUES (999, 'Saved', 'backfill', 't')"
+      )
+    ).rejects.toThrow();
+  });
+
+  it("round-trips the completed boolean through drizzle's boolean mode", async () => {
+    const { db } = await createDb(":memory:");
+    await db
+      .insert(jobs)
+      .values({
+        source: "x",
+        sourceId: "1",
+        title: "T",
+        company: "C",
+        url: "https://x/1",
+        fetchedAt: "t",
+        dedupKey: "k",
+      })
+      .run();
+    const job = await db.select().from(jobs).get();
+    const app = await db
+      .insert(applications)
+      .values({ jobId: job!.id, createdAt: "t", updatedAt: "t" })
+      .returning()
+      .get();
+
+    const inserted = await db
+      .insert(applicationEvents)
+      .values({
+        applicationId: app.id,
+        kind: "interview",
+        title: "Onsite",
+        at: "2026-08-01T00:00:00.000Z",
+        source: "user",
+        completed: true,
+        createdAt: "t",
+        updatedAt: "t",
+      })
+      .returning()
+      .get();
+    expect(inserted.completed).toBe(true);
+
+    const fetched = await db
+      .select()
+      .from(applicationEvents)
+      .where(eq(applicationEvents.id, inserted.id))
+      .get();
+    expect(fetched!.completed).toBe(true);
+  });
+
+  it("defaults completed to false when not supplied", async () => {
+    const { db } = await createDb(":memory:");
+    const job = await db
+      .insert(jobs)
+      .values({
+        source: "x",
+        sourceId: "2",
+        title: "T2",
+        company: "C2",
+        url: "https://x/2",
+        fetchedAt: "t",
+        dedupKey: "k2",
+      })
+      .returning()
+      .get();
+    const app = await db
+      .insert(applications)
+      .values({ jobId: job.id, createdAt: "t", updatedAt: "t" })
+      .returning()
+      .get();
+    const event = await db
+      .insert(applicationEvents)
+      .values({
+        applicationId: app.id,
+        kind: "other",
+        title: "Next step",
+        at: "2026-08-01T00:00:00.000Z",
+        source: "backfill",
+        createdAt: "t",
+        updatedAt: "t",
+      })
+      .returning()
+      .get();
+    expect(event.completed).toBe(false);
+  });
+
+  it("accepts a status_history seed row with NULL from_status", async () => {
+    const { db } = await createDb(":memory:");
+    const job = await db
+      .insert(jobs)
+      .values({
+        source: "x",
+        sourceId: "3",
+        title: "T3",
+        company: "C3",
+        url: "https://x/3",
+        fetchedAt: "t",
+        dedupKey: "k3",
+      })
+      .returning()
+      .get();
+    const app = await db
+      .insert(applications)
+      .values({ jobId: job.id, createdAt: "t", updatedAt: "t" })
+      .returning()
+      .get();
+    const row = await db
+      .insert(statusHistory)
+      .values({
+        applicationId: app.id,
+        toStatus: "Saved",
+        source: "backfill",
+        at: "t",
+      })
+      .returning()
+      .get();
+    expect(row.fromStatus).toBeNull();
+    expect(row.toStatus).toBe("Saved");
   });
 });

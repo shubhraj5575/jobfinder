@@ -53,6 +53,11 @@ export interface Job {
   match?: JobMatch | null;
   eligibility?: Eligibility | null;
   eligibilityReason?: string | null;
+  // P2.1: scanned deadline (ISO date/datetime) + how it was found.
+  // deadlineSource: null = unscanned, 'none' = scanned-nothing-found,
+  // 'regex'/'llm' = extracted. deadline scanning itself lands in a later phase.
+  deadline?: string | null;
+  deadlineSource?: "none" | "regex" | "llm" | null;
 }
 
 export type ApplicationStatus =
@@ -82,6 +87,9 @@ export interface Application {
   /** Scheduled next step (interview/follow-up/deadline) — feeds calendar + 📅 chips. */
   nextEventAt: string | null;
   nextEventTitle: string | null;
+  // P2.1: free-text offer terms, captured once status reaches "Offer".
+  offerSalary: string | null;
+  offerJoiningDate: string | null;
 }
 
 /** Fields the client may PATCH on an application. */
@@ -94,6 +102,25 @@ export interface ApplicationPatch {
 
 export interface ApplicationWithJob extends Application {
   job: Job;
+}
+
+// P2.1: mirrors server/db/schema.ts EVENT_KINDS — keep both lists in sync.
+export type EventKind = "apply_deadline" | "follow_up" | "interview" | "offer_deadline" | "other";
+
+/** Per-application timeline entry (interview, deadline, follow-up). Wired to
+ *  the UI in P2.4; the events service/routes land in a later task. */
+export interface ApplicationEvent {
+  id: number;
+  applicationId: number;
+  kind: EventKind;
+  title: string;
+  at: string;
+  durationMinutes: number | null;
+  notes: string | null;
+  source: "user" | "pipeline" | "email" | "worker" | "backfill";
+  completed: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Filters {
