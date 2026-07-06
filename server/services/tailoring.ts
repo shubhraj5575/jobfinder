@@ -127,24 +127,34 @@ export async function tailorJob(
   // Retry EXACTLY ONCE when the gate fails. Ties are impossible to lose here
   // (retry only runs when doc1 is already below threshold), but if the retry
   // scores no higher than doc1, doc1 (the first attempt) is kept — see the
-  // strict ">" below.
+  // strict ">" below. The retry is best-effort: attempt 1 is the persisted
+  // floor, so any attempt-2 failure (429 throw, malformed JSON) must not
+  // discard the already-successful attempt 1 — swallow, log, keep doc1.
   if (coverage1.score < atsRetryMin()) {
-    const merged = Array.from(
-      new Set([...(opts.emphasisKeywords ?? []), ...coverage1.missing])
-    );
-    const text2 = await provider.complete(buildPrompt(job, profileRow.profile, merged), {
-      responseJson: true,
-      maxTokens: MAX_TOKENS,
-    });
-    const doc2 = parseDocs(text2);
-    const coverage2 = coverageScore(doc2.resume, keywords);
+    try {
+      const merged = Array.from(
+        new Set([...(opts.emphasisKeywords ?? []), ...coverage1.missing])
+      );
+      const text2 = await provider.complete(buildPrompt(job, profileRow.profile, merged), {
+        responseJson: true,
+        maxTokens: MAX_TOKENS,
+      });
+      const doc2 = parseDocs(text2);
+      const coverage2 = coverageScore(doc2.resume, keywords);
 
-    // Keep the higher-scoring doc. On a tie, keep the FIRST doc (doc1) — an
-    // identical-scoring retry adds no value, and preferring the earlier,
-    // already-generated doc avoids churn for no gain.
-    if (coverage2.score > coverage1.score) {
-      kept = doc2;
-      coverage = coverage2;
+      // Keep the higher-scoring doc. On a tie, keep the FIRST doc (doc1) — an
+      // identical-scoring retry adds no value, and preferring the earlier,
+      // already-generated doc avoids churn for no gain.
+      if (coverage2.score > coverage1.score) {
+        kept = doc2;
+        coverage = coverage2;
+      }
+    } catch (e) {
+      console.error(
+        `[tailor] retry failed for job ${jobId}, keeping attempt 1: ${
+          e instanceof Error ? e.message : String(e)
+        }`
+      );
     }
   }
 

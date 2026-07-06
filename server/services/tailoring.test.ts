@@ -198,6 +198,45 @@ describe("tailorJob ATS gate", () => {
     expect(doc!.atsScore).toBe(expected.score);
   });
 
+  it("keeps attempt 1 as the floor when the retry THROWS (e.g. 429)", async () => {
+    const id = await seedAtsJob(bundle.db);
+    await seedProfile(bundle.db);
+    let call = 0;
+    const provider = new MockProvider(() => {
+      call++;
+      if (call === 1) return docResponse(LOW_RESUME);
+      throw new Error("429 rate limited");
+    });
+
+    const doc = await tailorJob(bundle.db, id, { provider });
+
+    expect(provider.calls).toBe(2); // retry was attempted
+    expect(doc).not.toBeNull(); // no throw to the caller
+    expect(doc!.resumeMarkdown).toBe(LOW_RESUME);
+    const expected = coverageScore(LOW_RESUME, ATS_KEYWORDS);
+    expect(doc!.atsScore).toBe(expected.score);
+    expect(doc!.atsMatched).toEqual(expected.matched);
+    expect(doc!.atsMissing).toEqual(expected.missing);
+  });
+
+  it("keeps attempt 1 as the floor when the retry returns malformed JSON", async () => {
+    const id = await seedAtsJob(bundle.db);
+    await seedProfile(bundle.db);
+    let call = 0;
+    const provider = new MockProvider(() => {
+      call++;
+      return call === 1 ? docResponse(LOW_RESUME) : "not json at all {{{";
+    });
+
+    const doc = await tailorJob(bundle.db, id, { provider });
+
+    expect(provider.calls).toBe(2);
+    expect(doc).not.toBeNull();
+    expect(doc!.resumeMarkdown).toBe(LOW_RESUME);
+    const expected = coverageScore(LOW_RESUME, ATS_KEYWORDS);
+    expect(doc!.atsScore).toBe(expected.score);
+  });
+
   it("includes caller-provided emphasisKeywords in the first prompt", async () => {
     const id = await seedAtsJob(bundle.db);
     await seedProfile(bundle.db);
