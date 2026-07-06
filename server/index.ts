@@ -18,6 +18,7 @@ import { eventsRouter } from "./routes/events.ts";
 import { emailRouter } from "./routes/email.ts";
 import { applyAttemptsRouter } from "./routes/applyAttempts.ts";
 import { ensureDefaultSavedSearches } from "./services/defaults.ts";
+import { startScheduler } from "./services/scheduler.ts";
 
 const isProd = process.env.NODE_ENV === "production";
 // In prod, Express is the only server and owns the public PORT. In dev, Vite is
@@ -34,9 +35,11 @@ app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 
 // Ensure the DB + schema exist before serving (libSQL/Turso init is async).
-const { db } = await initDb();
+const bundle = await initDb();
+const { db } = bundle;
 // First run only: seed the remote PM / AI PM / BA saved-search presets.
 await ensureDefaultSavedSearches(db);
+startScheduler(bundle);
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.use("/api", jobsRouter);

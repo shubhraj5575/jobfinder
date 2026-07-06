@@ -138,6 +138,15 @@ export default function App() {
     return () => clearInterval(t);
   }, [pipelineRunning, loadMeta, loadApplications, loadApplyReviewCount]);
 
+  // Slow idle poll so cron-triggered pipeline runs still surface in the banner.
+  useEffect(() => {
+    if (pipelineRunning) return;
+    const t = setInterval(() => {
+      api.pipelineStatus().then(setPipeline).catch(() => {});
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [pipelineRunning]);
+
   const handleRunPipeline = async (opts: { refresh?: boolean } = {}) => {
     try {
       const r = await api.runPipeline(opts);

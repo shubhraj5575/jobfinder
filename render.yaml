@@ -31,3 +31,5 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: CRON_ENABLED
+        value: "0"
