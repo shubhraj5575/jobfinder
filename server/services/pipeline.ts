@@ -9,13 +9,14 @@ import { scoreTopN, SCORE_BATCH_MAX } from "./scoring.ts";
 import { tailorJob } from "./tailoring.ts";
 import { getProfile } from "./profile.ts";
 import { screenJob } from "./eligibility.ts";
+import { indiaLocationSql } from "./geo.ts";
 import { getProvider, type LlmProvider } from "./llm/index.ts";
 
 /**
- * The one-click pipeline: refresh sources → screen + pick remote jobs matching
- * MY target roles (profile-driven; unscored first) → AI-score them against the
- * resume profile → auto-queue eligible high-scorers onto the board (with an
- * "Apply" calendar event) → auto-tailor resume + cover letter for the best of
+ * The one-click pipeline: refresh sources → screen + pick remote/India jobs
+ * matching MY target roles (profile-driven; unscored first) → AI-score them
+ * against the resume profile → auto-queue eligible high-scorers onto the board
+ * (with an "Apply" calendar event) → auto-tailor resume + cover letter for the best of
  * them. State lives in a module-level singleton the UI polls; the run itself is
  * a plain promise so nothing is lost if the client navigates away mid-run.
  *
@@ -39,7 +40,7 @@ export interface PipelineStatus {
   startedAt: string | null;
   finishedAt: string | null;
   refresh: RefreshResult | null;
-  /** Appliable (non-blocked) remote role-matching jobs in the DB (the pool). */
+  /** Appliable (non-blocked) remote/India role-matching jobs in the DB (the pool). */
   candidates: number;
   /** Role-matching jobs the eligibility screen excluded (never sent to the LLM). */
   screenedOut: number;
@@ -124,6 +125,19 @@ export const ROLE_SYNONYMS: string[] = [
   "product owner",
   "associate product manager",
   "apm",
+  // v7 widening: adjacent families a BA/DA fresher credibly lands. Senior
+  // variants ("Senior Product Manager") are blocked by the regex eligibility
+  // screen, so LIKE-matching the broad family here is safe.
+  "product manager",
+  "program analyst",
+  "strategy analyst",
+  "consulting analyst",
+  "associate consultant",
+  "business operations",
+  "bizops",
+  "operations associate",
+  "management trainee",
+  "growth analyst",
 ];
 
 /**
@@ -174,10 +188,13 @@ export function _resetPipelineForTests(): void {
 }
 
 /**
- * Remote + role-title candidate jobs, minus eligibility-blocked ones, unscored
- * first, then newest. Rows never screened before (pre-upgrade fetches) are
- * regex-screened here once and persisted — free, no LLM. Returns the capped id
- * list plus pool sizes for the "X candidates (Y screened out)" UI copy.
+ * Remote or India-onsite role-title candidate jobs, minus eligibility-blocked
+ * ones, unscored first, then newest. The user applies to remote jobs anywhere
+ * plus onsite roles in India — geo matching is word-anchored so "Indianapolis"
+ * never sneaks in (see geo.ts). Rows never screened before (pre-upgrade
+ * fetches) are regex-screened here once and persisted — free, no LLM. Returns
+ * the capped id list plus pool sizes for the "X candidates (Y screened out)"
+ * UI copy.
  */
 export async function selectCandidates(
   bundle: DbBundle,
@@ -185,7 +202,7 @@ export async function selectCandidates(
   patterns: string[] = rolePatternsFrom()
 ): Promise<{ ids: number[]; candidates: number; screenedOut: number }> {
   const roleWhere = `(${patterns.map(() => "lower(j.title) LIKE ?").join(" OR ")})`;
-  const poolWhere = `j.remote = 1 AND ${roleWhere}`;
+  const poolWhere = `(j.remote = 1 OR ${indiaLocationSql("j.location")}) AND ${roleWhere}`;
   const args = patterns.map((p) => `%${p}%`);
 
   // Lazy backfill: screen pool rows that predate the eligibility columns.
