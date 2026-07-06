@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import type { DbHandle } from "../db/index.ts";
 import { resumeProfile } from "../db/schema.ts";
 
+// Mirrored in client/src/types.ts — keep both lists in sync.
 export const ARCHETYPES = [
   "ai_pm",
   "pm_apm",

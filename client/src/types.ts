@@ -120,8 +120,9 @@ export const EMPTY_FILTERS: Filters = {
   hasSalary: false,
 };
 
-/** Search defaults: no remote filter (India onsite jobs are in scope too — geo matching handles fit). */
-export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS, remote: "any" };
+/** Search defaults: no remote filter (India onsite jobs are in scope too — geo matching handles fit).
+ *  Currently identical to EMPTY_FILTERS; kept separate so future defaults have a home. */
+export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS };
 
 export type PipelineStage =
   | "idle"
@@ -163,6 +164,7 @@ export interface Meta {
   llm: { configured: boolean; provider: string | null };
 }
 
+// Mirrors server/services/profile.ts ARCHETYPES — keep both lists in sync.
 export const ARCHETYPES = [
   "ai_pm",
   "pm_apm",

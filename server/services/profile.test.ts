@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createDb, type DbBundle } from "../db/index.ts";
-import { saveProfile, getProfile, ProfileSchema } from "./profile.ts";
+import { saveProfile, getProfile, ProfileSchema, ARCHETYPES } from "./profile.ts";
+import { ARCHETYPES as CLIENT_ARCHETYPES } from "../../client/src/types.ts";
 
 const VALID = {
   summary: "AI Product Manager with 5y experience",
@@ -59,5 +60,11 @@ describe("profile service", () => {
     const parsed = ProfileSchema.parse({ summary: "minimal" });
     expect(parsed.targetRoles).toEqual([]);
     expect(parsed.skills).toEqual([]);
+  });
+});
+
+describe("archetype client/server mirror", () => {
+  it("client ARCHETYPES exactly mirrors the server list (keep both in sync)", () => {
+    expect([...CLIENT_ARCHETYPES]).toEqual([...ARCHETYPES]);
   });
 });
