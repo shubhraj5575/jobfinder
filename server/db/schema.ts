@@ -117,6 +117,11 @@ export const tailoredDocs = sqliteTable("tailored_docs", {
   coverLetterMarkdown: text("cover_letter_markdown"),
   matchScore: integer("match_score"),
   createdAt: text("created_at").notNull(),
+  // P1.2: pure-coverage ATS gate score (services/ats.ts coverageScore) for the
+  // KEPT doc (post-retry if a retry ran). NULL = pre-P1.2 row / not yet scored.
+  atsScore: integer("ats_score"),
+  atsMatched: text("ats_matched", { mode: "json" }).$type<string[]>(),
+  atsMissing: text("ats_missing", { mode: "json" }).$type<string[]>(),
 });
 
 /** One scored dimension of a job↔profile match (0..100 + a short note). */

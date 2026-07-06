@@ -63,6 +63,32 @@ async function appColExists(client: Client, col: string): Promise<boolean> {
   );
 }
 
+/** Build a pre-P1.2 ("old") tailored_docs table alongside jobs, without the
+ *  ats_score/ats_matched/ats_missing columns. */
+async function oldDbWithTailoredDocs(): Promise<Client> {
+  const client = await oldDb();
+  await client.execute(`
+    CREATE TABLE tailored_docs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      resume_markdown TEXT,
+      cover_letter_markdown TEXT,
+      match_score INTEGER,
+      created_at TEXT NOT NULL
+    );
+  `);
+  await client.execute(
+    "INSERT INTO tailored_docs (job_id, resume_markdown, cover_letter_markdown, match_score, created_at) VALUES (1, '# Resume', 'Dear team,', 87, 't')"
+  );
+  return client;
+}
+
+async function tailoredColExists(client: Client, col: string): Promise<boolean> {
+  return (await client.execute("PRAGMA table_info(tailored_docs)")).rows.some(
+    (c: any) => c.name === col
+  );
+}
+
 describe("migrate", () => {
   it("adds merge_key column and backfills it from company + title", async () => {
     const client = await oldDb();
@@ -145,5 +171,40 @@ describe("migrate", () => {
     await migrate(client);
     await expect(migrate(client)).resolves.toBeUndefined();
     expect(await appColExists(client, "next_event_at")).toBe(true);
+  });
+
+  it("adds ats_score/ats_matched/ats_missing to a pre-P1.2 tailored_docs table", async () => {
+    const client = await oldDbWithTailoredDocs();
+    expect(await tailoredColExists(client, "ats_score")).toBe(false);
+    expect(await tailoredColExists(client, "ats_matched")).toBe(false);
+    expect(await tailoredColExists(client, "ats_missing")).toBe(false);
+
+    await migrate(client);
+
+    expect(await tailoredColExists(client, "ats_score")).toBe(true);
+    expect(await tailoredColExists(client, "ats_matched")).toBe(true);
+    expect(await tailoredColExists(client, "ats_missing")).toBe(true);
+
+    // Existing rows survive with NULL ats fields, other columns untouched.
+    const row = (
+      await client.execute(
+        "SELECT resume_markdown, match_score, ats_score, ats_matched, ats_missing FROM tailored_docs"
+      )
+    ).rows[0] as any;
+    expect(row.resume_markdown).toBe("# Resume");
+    expect(row.match_score).toBe(87);
+    expect(row.ats_score).toBeNull();
+    expect(row.ats_matched).toBeNull();
+    expect(row.ats_missing).toBeNull();
+  });
+
+  it("ats column migration is idempotent and tolerates a DB with no tailored_docs table", async () => {
+    const bare = await oldDb(); // jobs only — migrate() must not throw
+    await expect(migrate(bare)).resolves.toBeUndefined();
+
+    const client = await oldDbWithTailoredDocs();
+    await migrate(client);
+    await expect(migrate(client)).resolves.toBeUndefined();
+    expect(await tailoredColExists(client, "ats_score")).toBe(true);
   });
 });

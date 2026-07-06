@@ -84,7 +84,10 @@ CREATE TABLE IF NOT EXISTS tailored_docs (
   resume_markdown TEXT,
   cover_letter_markdown TEXT,
   match_score INTEGER,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  ats_score INTEGER,
+  ats_matched TEXT,
+  ats_missing TEXT
 );
 
 CREATE TABLE IF NOT EXISTS job_matches (
@@ -166,6 +169,24 @@ export async function migrate(client: Client): Promise<void> {
     }
     if (!appCols.has("next_event_title")) {
       await client.execute("ALTER TABLE applications ADD COLUMN next_event_title TEXT");
+    }
+  }
+
+  // ATS gate columns on tailored_docs (2026-07/P1.2); guarded like job_matches
+  // above so partial test DBs (or a DB predating tailored_docs) are skipped.
+  const tailoredInfo = await client.execute("PRAGMA table_info(tailored_docs)");
+  if (tailoredInfo.rows.length) {
+    const tailoredCols = new Set(
+      tailoredInfo.rows.map((c) => (c as Record<string, unknown>).name)
+    );
+    if (!tailoredCols.has("ats_score")) {
+      await client.execute("ALTER TABLE tailored_docs ADD COLUMN ats_score INTEGER");
+    }
+    if (!tailoredCols.has("ats_matched")) {
+      await client.execute("ALTER TABLE tailored_docs ADD COLUMN ats_matched TEXT");
+    }
+    if (!tailoredCols.has("ats_missing")) {
+      await client.execute("ALTER TABLE tailored_docs ADD COLUMN ats_missing TEXT");
     }
   }
 

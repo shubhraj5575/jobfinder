@@ -224,6 +224,11 @@ export interface TailoredDoc {
   coverLetterMarkdown: string | null;
   matchScore: number | null;
   createdAt: string;
+  // P1.2: ATS gate score (pure keyword coverage) for the kept doc, + which
+  // keywords matched/were missing. NULL/absent = pre-P1.2 row.
+  atsScore: number | null;
+  atsMatched: string[] | null;
+  atsMissing: string[] | null;
 }
 
 export interface AnswerBankRow {
