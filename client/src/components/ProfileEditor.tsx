@@ -117,7 +117,12 @@ export default function ProfileEditor({ showToast, onSaved }: Props) {
     setSyncBusy(true);
     try {
       const preview = await api.syncResume(true);
-      setSyncPreview(preview);
+      if (!preview.parsed) throw new Error("Preview came back empty — try again.");
+      setSyncPreview({
+        parsed: preview.parsed,
+        merged: preview.merged,
+        current: preview.current ?? null,
+      });
     } catch (e) {
       showToast(`Couldn't read resume: ${(e as Error).message}`);
     } finally {
@@ -126,9 +131,12 @@ export default function ProfileEditor({ showToast, onSaved }: Props) {
   };
 
   const confirmResumeSync = async () => {
+    if (!syncPreview) return;
     setSyncBusy(true);
     try {
-      await api.syncResume(false);
+      // Send back the previewed merged profile so the server saves EXACTLY
+      // what the user approved — no second LLM parse (which could differ).
+      await api.syncResume(false, syncPreview.merged);
       setSyncPreview(null);
       await loadProfile();
       showToast("Profile updated from resume — cached match scores will re-score as needed.");

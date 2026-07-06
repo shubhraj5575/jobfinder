@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb } from "../db/index.ts";
 import { getProfile, saveProfile } from "../services/profile.ts";
 import { seedAnswerBank } from "../services/answerBank.ts";
-import { syncResumeProfile } from "../services/resumeParse.ts";
+import { classifyError, commitMergedProfile, syncResumeProfile } from "../services/resumeParse.ts";
 import { getProvider } from "../services/llm/index.ts";
 
 export const profileRouter = Router();
@@ -30,24 +30,30 @@ profileRouter.put("/profile", async (req, res) => {
   }
 });
 
-// POST /api/profile/sync-resume — extract + parse the resume PDF into the
-// profile (one LLM call), merge with the existing saved profile, and save
-// unless dryRun. 503 when no LLM provider is configured (this needs one,
-// unlike GET/PUT); 500 with the underlying message when the PDF is missing
-// or unreadable.
+// POST /api/profile/sync-resume — two modes:
+//  - {dryRun?} : extract + parse the resume PDF (one LLM call), merge with the
+//    existing profile; save unless dryRun. 503 when no LLM provider.
+//  - {merged}  : confirm path — persist the previewed merged profile exactly
+//    as approved (validated, NO LLM call; a re-parse could differ from what
+//    the user saw and would double quota).
+// Errors: 422 (friendly) when the LLM output fails profile validation; 500
+// with the underlying message when the PDF is missing/unreadable.
 profileRouter.post("/profile/sync-resume", async (req, res) => {
   const { db } = getDb();
-  const provider = getProvider();
-  if (!provider) {
-    return res
-      .status(503)
-      .json({ error: "No LLM provider configured (set GEMINI_API_KEY or another provider key)" });
-  }
-  const dryRun = Boolean(req.body?.dryRun);
   try {
-    const result = await syncResumeProfile(db, { dryRun, provider });
-    res.json(result);
+    if (req.body?.merged != null) {
+      return res.json(await commitMergedProfile(db, req.body.merged));
+    }
+    const provider = getProvider();
+    if (!provider) {
+      return res
+        .status(503)
+        .json({ error: "No LLM provider configured (set GEMINI_API_KEY or another provider key)" });
+    }
+    const dryRun = Boolean(req.body?.dryRun);
+    res.json(await syncResumeProfile(db, { dryRun, provider }));
   } catch (e) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    const { status, message } = classifyError(e);
+    res.status(status).json({ error: message });
   }
 });

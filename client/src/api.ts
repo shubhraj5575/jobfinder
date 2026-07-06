@@ -119,10 +119,13 @@ export const api = {
   getProfile: () => http<ProfileRow | null>("/api/profile"),
   saveProfile: (profile: Profile) =>
     http<ProfileRow>("/api/profile", { method: "PUT", body: JSON.stringify({ profile }) }),
-  syncResume: (dryRun: boolean) =>
-    http<{ parsed: Profile; merged: Profile; current: Profile | null; saved?: ProfileRow }>(
+  /** dryRun preview (LLM parse, no save) — or, with `merged`, the confirm
+   *  path: persist the previewed merged profile exactly as approved (no
+   *  second LLM parse). `parsed`/`current` are only present on the preview. */
+  syncResume: (dryRun: boolean, merged?: Profile) =>
+    http<{ parsed?: Profile; merged: Profile; current?: Profile | null; saved?: ProfileRow }>(
       "/api/profile/sync-resume",
-      { method: "POST", body: JSON.stringify({ dryRun }) }
+      { method: "POST", body: JSON.stringify(merged ? { dryRun, merged } : { dryRun }) }
     ),
 
   // --- Phase 3: tailoring + answer bank ---

@@ -1,12 +1,24 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { extractText, getDocumentProxy } from "unpdf";
 import type { DbHandle } from "../db/index.ts";
 import { ARCHETYPES, ProfileSchema, getProfile, saveProfile, type Profile, type ProfileRow } from "./profile.ts";
-import type { LlmProvider } from "./llm/index.ts";
+import { getProvider, type LlmProvider } from "./llm/index.ts";
 
 /** Repo root — this file lives at server/services/, so two dirs up. */
 const REPO_ROOT = join(import.meta.dirname, "..", "..");
+
+/** Output cap for the single parse call (mirrors SCORE_MAX_TOKENS /
+ *  TAILOR_MAX_TOKENS). Gemini's adapter default (2048) risks truncated JSON on
+ *  a real multi-page resume; 4096 comfortably fits the structured profile. */
+const MAX_TOKENS = Number(process.env.RESUME_PARSE_MAX_TOKENS) > 0
+  ? Number(process.env.RESUME_PARSE_MAX_TOKENS)
+  : 4096;
+
+/** ~12k chars ≈ ~3k tokens of resume text — covers a dense 2–3 page resume
+ *  while keeping the prompt well inside free-tier context budgets. */
+const RESUME_TEXT_MAX_CHARS = 12000;
 
 /**
  * Resolve which PDF to parse: RESUME_PDF_PATH env if set, else the most
@@ -124,7 +136,7 @@ function buildParsePrompt(text: string): string {
     archetypeList,
     "",
     "RESUME TEXT:",
-    truncate(text, 12000),
+    truncate(text, RESUME_TEXT_MAX_CHARS),
   ].join("\n");
 }
 
@@ -136,7 +148,10 @@ function buildParsePrompt(text: string): string {
  * block the rest of a perfectly good extraction).
  */
 export async function parseResumeToProfile(text: string, provider: LlmProvider): Promise<Profile> {
-  const raw = await provider.complete(buildParsePrompt(text), { responseJson: true });
+  const raw = await provider.complete(buildParsePrompt(text), {
+    responseJson: true,
+    maxTokens: MAX_TOKENS,
+  });
   const obj = extractJson(raw) as Record<string, unknown>;
 
   const validArchetypes = Array.isArray(obj.targetArchetypes)
@@ -198,8 +213,10 @@ function mergeProfiles(parsed: Profile, current: Profile | null): Profile {
 
 export interface SyncResumeOpts {
   dryRun: boolean;
-  /** Inject a provider (e.g. MockProvider in tests); omit to use getProvider(). */
-  provider: LlmProvider;
+  /** Inject a provider (e.g. MockProvider in tests). Omitted → getProvider();
+   *  if none is configured either, syncResumeProfile throws (the route
+   *  pre-checks and returns 503 before that can happen). */
+  provider?: LlmProvider | null;
   /** Explicit PDF path; omit to resolve automatically. */
   pdfPath?: string;
 }
@@ -220,8 +237,14 @@ export async function syncResumeProfile(
   db: DbHandle,
   opts: SyncResumeOpts
 ): Promise<SyncResumeResult & { saved?: ProfileRow }> {
-  const text = await extractResumeText(opts.pdfPath);
-  const parsed = await parseResumeToProfile(text, opts.provider);
+  const provider = opts.provider ?? getProvider();
+  if (!provider) throw new Error("No LLM provider configured");
+
+  // Resolve the PDF exactly once so the text we parse and the filePath we
+  // save can never disagree (no double repo-root scan, no TOCTOU window).
+  const pdfPath = opts.pdfPath ?? (await resolveResumePdfPath());
+  const text = await extractResumeText(pdfPath);
+  const parsed = await parseResumeToProfile(text, provider);
 
   const currentRow = await getProfile(db);
   const current = currentRow?.profile ?? null;
@@ -231,7 +254,41 @@ export async function syncResumeProfile(
     return { parsed, merged, current };
   }
 
-  const pdfPath = opts.pdfPath ?? (await resolveResumePdfPath());
   const saved = await saveProfile(db, merged, pdfPath);
   return { parsed, merged, current, saved };
+}
+
+/**
+ * Persist a previously previewed merged profile EXACTLY as the user approved
+ * it — no second LLM parse. (A re-parse at temperature > 0 could produce a
+ * different profile from the one the user confirmed, and it would double
+ * quota use.) Validates via ProfileSchema (a bad payload throws ZodError →
+ * 422 via classifyError) and links the resume PDF as filePath. The same
+ * score-cache invalidation note as syncResumeProfile applies.
+ */
+export async function commitMergedProfile(
+  db: DbHandle,
+  merged: unknown,
+  pdfPath?: string
+): Promise<{ merged: Profile; saved: ProfileRow }> {
+  const profile = ProfileSchema.parse(merged);
+  const path = pdfPath ?? (await resolveResumePdfPath());
+  const saved = await saveProfile(db, profile, path);
+  return { merged: profile, saved };
+}
+
+/**
+ * Map a sync-resume failure to an HTTP status + user-facing message. LLM
+ * output that fails profile validation is 422 — not the client's fault (400)
+ * and not a plain server bug (500). Everything else (missing/unreadable PDF,
+ * provider HTTP errors) surfaces as 500 with its own message.
+ */
+export function classifyError(e: unknown): { status: number; message: string } {
+  if (e instanceof z.ZodError) {
+    return {
+      status: 422,
+      message: "The AI couldn't extract a valid profile from the PDF — try again.",
+    };
+  }
+  return { status: 500, message: e instanceof Error ? e.message : String(e) };
 }

@@ -1,9 +1,16 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { join } from "node:path";
+import { z } from "zod";
 import { createDb, type DbBundle } from "../db/index.ts";
-import { MockProvider } from "./llm/index.ts";
-import { getProfile, saveProfile } from "./profile.ts";
-import { extractResumeText, parseResumeToProfile, syncResumeProfile } from "./resumeParse.ts";
+import { MockProvider, type CompleteOpts } from "./llm/index.ts";
+import { getProfile, saveProfile, ProfileSchema } from "./profile.ts";
+import {
+  classifyError,
+  commitMergedProfile,
+  extractResumeText,
+  parseResumeToProfile,
+  syncResumeProfile,
+} from "./resumeParse.ts";
 
 const FIXTURE = join(import.meta.dirname, "__fixtures__", "sample-resume.pdf");
 
@@ -167,5 +174,104 @@ describe("syncResumeProfile — merge rules", () => {
     const provider = new MockProvider(JSON.stringify(VALID_LLM_JSON));
     await syncResumeProfile(bundle.db, { dryRun: true, provider, pdfPath: FIXTURE });
     expect(provider.calls).toBe(1);
+  });
+
+  it("throws a clear error when no provider is passed and none is configured", async () => {
+    const KEYS = [
+      "LLM_PROVIDER",
+      "GEMINI_API_KEY",
+      "CLAUDE_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "OPENROUTER_API_KEY",
+    ];
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const k of KEYS) {
+      savedEnv[k] = process.env[k];
+      delete process.env[k];
+    }
+    try {
+      await expect(
+        syncResumeProfile(bundle.db, { dryRun: true, pdfPath: FIXTURE })
+      ).rejects.toThrow(/no llm provider/i);
+    } finally {
+      for (const k of KEYS) {
+        if (savedEnv[k] === undefined) delete process.env[k];
+        else process.env[k] = savedEnv[k];
+      }
+    }
+  });
+});
+
+describe("parseResumeToProfile — request options & error paths", () => {
+  it("asks the provider for JSON with a generous maxTokens (4096 default)", async () => {
+    let seen: CompleteOpts | undefined;
+    const provider = new MockProvider((_prompt, opts) => {
+      seen = opts;
+      return JSON.stringify(VALID_LLM_JSON);
+    });
+    await parseResumeToProfile("text", provider);
+    expect(seen?.responseJson).toBe(true);
+    expect(seen?.maxTokens).toBe(4096);
+  });
+
+  it("surfaces a ZodError when the LLM returns malformed sub-shapes", async () => {
+    const provider = new MockProvider(
+      JSON.stringify({ ...VALID_LLM_JSON, experiences: ["just a string, not an object"] })
+    );
+    await expect(parseResumeToProfile("text", provider)).rejects.toThrow(z.ZodError);
+  });
+});
+
+describe("commitMergedProfile — confirm path (no re-parse)", () => {
+  it("dryRun preview then confirm-with-merged = exactly ONE LLM call total; saved deep-equals previewed merged", async () => {
+    const provider = new MockProvider(JSON.stringify(VALID_LLM_JSON));
+
+    // 1. Preview (the only LLM call)
+    const preview = await syncResumeProfile(bundle.db, { dryRun: true, provider, pdfPath: FIXTURE });
+    expect(await getProfile(bundle.db)).toBeNull(); // nothing saved yet
+
+    // 2. Confirm: persist the previewed merged profile verbatim — no LLM
+    const { saved } = await commitMergedProfile(bundle.db, preview.merged, FIXTURE);
+    expect(provider.calls).toBe(1); // still exactly one call across the whole flow
+
+    expect(saved.profile).toEqual(preview.merged);
+    expect(saved.filePath).toBe(FIXTURE);
+    const row = await getProfile(bundle.db);
+    expect(row?.profile).toEqual(preview.merged);
+    expect(row?.filePath).toBe(FIXTURE);
+  });
+
+  it("rejects a malformed merged payload with ZodError and saves nothing", async () => {
+    await expect(
+      commitMergedProfile(bundle.db, { summary: 42, experiences: ["nope"] }, FIXTURE)
+    ).rejects.toThrow(z.ZodError);
+    expect(await getProfile(bundle.db)).toBeNull();
+  });
+});
+
+describe("classifyError — route status mapping", () => {
+  it("maps ZodError (LLM garbage) to a friendly 422", () => {
+    let zerr: unknown;
+    try {
+      ProfileSchema.parse({ experiences: ["not an object"] });
+    } catch (e) {
+      zerr = e;
+    }
+    const c = classifyError(zerr);
+    expect(c.status).toBe(422);
+    expect(c.message).toMatch(/couldn't extract a valid profile/i);
+    expect(c.message).not.toMatch(/invalid_type|issues/i); // no raw zod dump
+  });
+
+  it("maps other errors to 500 with their own message", () => {
+    expect(classifyError(new Error("PDF exploded"))).toEqual({
+      status: 500,
+      message: "PDF exploded",
+    });
+    expect(classifyError("weird non-error")).toEqual({
+      status: 500,
+      message: "weird non-error",
+    });
   });
 });
