@@ -43,7 +43,7 @@ describe("searchJobs cross-source collapse", () => {
     const arbeitnow = fakeConnector("arbeitnow", [
       job({ source: "arbeitnow", url: "https://arbeitnow.com/x" }),
     ]);
-    await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
+    await refresh(bundle, { connectors: [remotive, arbeitnow] });
 
     const res = await searchJobs(bundle.db, {});
     expect(res.total).toBe(1);
@@ -63,7 +63,7 @@ describe("searchJobs cross-source collapse", () => {
         salaryMin: 120000,
       }),
     ]);
-    await refresh(bundle.db, { connectors: [lean, rich] });
+    await refresh(bundle, { connectors: [lean, rich] });
 
     const res = await searchJobs(bundle.db, {});
     expect(res.total).toBe(1);
@@ -78,8 +78,8 @@ describe("searchJobs cross-source collapse", () => {
     const arbeitnow = fakeConnector("arbeitnow", [
       job({ source: "arbeitnow", url: "https://arbeitnow.com/x" }),
     ]);
-    await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
-    await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
+    await refresh(bundle, { connectors: [remotive, arbeitnow] });
+    await refresh(bundle, { connectors: [remotive, arbeitnow] });
     expect((await searchJobs(bundle.db, {})).total).toBe(1);
   });
 
@@ -90,7 +90,7 @@ describe("searchJobs cross-source collapse", () => {
     const arbeitnow = fakeConnector("arbeitnow", [
       job({ source: "arbeitnow", url: "https://arbeitnow.com/x" }),
     ]);
-    await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
+    await refresh(bundle, { connectors: [remotive, arbeitnow] });
 
     const res = await searchJobs(bundle.db, { sources: "remotive" });
     expect(res.total).toBe(1);
@@ -105,7 +105,7 @@ describe("searchJobs cross-source collapse", () => {
     const arbeitnow = fakeConnector("arbeitnow", [
       job({ source: "arbeitnow", url: "https://arbeitnow.com/x", description: "<p>d</p>" }),
     ]);
-    await refresh(bundle.db, { connectors: [remotive, arbeitnow] });
+    await refresh(bundle, { connectors: [remotive, arbeitnow] });
 
     const rep = (await searchJobs(bundle.db, {})).jobs[0];
     // The user tracks whichever row is currently the representative.

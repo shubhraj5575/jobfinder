@@ -359,7 +359,7 @@ describe("cross-board collapse via refresh + searchJobs", () => {
       isJobSpyAvailable: () => true,
     });
 
-    await refresh(bundle.db, { connectors: [indeed, naukri] });
+    await refresh(bundle, { connectors: [indeed, naukri] });
 
     const res = await searchJobs(bundle.db, {});
     expect(res.total).toBe(1);

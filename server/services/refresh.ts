@@ -1,5 +1,5 @@
-import type { DbHandle } from "../db/index.ts";
-import { jobs } from "../db/schema.ts";
+import type { InValue } from "@libsql/client";
+import type { DbBundle } from "../db/index.ts";
 import { buildDedupKey, buildMergeKey } from "../connectors/normalize.ts";
 import { connectors as defaultConnectors } from "../connectors/registry.ts";
 import type { Connector, NormalizedJob } from "../connectors/types.ts";
@@ -26,76 +26,98 @@ interface RefreshOpts {
   now?: () => string;
 }
 
-/** Upsert one normalized job, keyed on dedup_key. Idempotent re-fetch. */
-async function upsert(db: DbHandle, j: NormalizedJob, fetchedAt: string): Promise<string> {
+/** Max rows per `client.batch()` call — keeps each transaction small/fast. */
+export const UPSERT_CHUNK_SIZE = 100;
+
+/** Insert column order shared by every row's placeholders + args. */
+const COLUMNS = [
+  "source",
+  "source_id",
+  "title",
+  "company",
+  "location",
+  "remote",
+  "tags",
+  "category",
+  "employment_type",
+  "salary_min",
+  "salary_max",
+  "salary_currency",
+  "salary_raw",
+  "url",
+  "description",
+  "posted_at",
+  "fetched_at",
+  "dedup_key",
+  "merge_key",
+  "eligibility",
+  "eligibility_reason",
+] as const;
+
+/**
+ * Columns refreshed on conflict — everything mutable. Identity columns
+ * (source, source_id, dedup_key) are intentionally excluded so they stay put
+ * on re-fetch, matching the previous drizzle `.onConflictDoUpdate()` behavior.
+ */
+const UPDATE_COLUMNS = COLUMNS.filter(
+  (c) => c !== "source" && c !== "source_id" && c !== "dedup_key"
+);
+
+const INSERT_SQL = `INSERT INTO jobs (${COLUMNS.join(", ")}) VALUES (${COLUMNS.map(() => "?").join(", ")})
+  ON CONFLICT(dedup_key) DO UPDATE SET ${UPDATE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}`;
+
+/** One normalized job reduced to its raw-SQL row shape + its dedup key. */
+interface PreparedRow {
+  dedupKey: string;
+  args: InValue[];
+}
+
+/** Normalize one fetched job exactly as before: dedup/merge keys + eligibility screen. */
+function prepareRow(j: NormalizedJob, fetchedAt: string): PreparedRow {
   const dedupKey = buildDedupKey({ company: j.company, title: j.title, url: j.url });
   const mergeKey = buildMergeKey({ company: j.company, title: j.title });
   // Free regex eligibility pre-screen — 'blocked' rows never reach the LLM.
   const screen = screenJob({ title: j.title, location: j.location, description: j.description });
   const eligibilityReason = screen.reasons.join("; ") || null;
-  await db.insert(jobs)
-    .values({
-      source: j.source,
-      sourceId: j.sourceId,
-      title: j.title,
-      company: j.company,
-      location: j.location,
-      remote: j.remote,
-      tags: j.tags,
-      category: j.category,
-      employmentType: j.employmentType,
-      salaryMin: j.salaryMin,
-      salaryMax: j.salaryMax,
-      salaryCurrency: j.salaryCurrency,
-      salaryRaw: j.salaryRaw,
-      url: j.url,
-      description: j.description,
-      postedAt: j.postedAt,
-      fetchedAt,
-      dedupKey,
-      mergeKey,
-      eligibility: screen.status,
-      eligibilityReason,
-    })
-    .onConflictDoUpdate({
-      target: jobs.dedupKey,
-      set: {
-        // Refresh mutable fields + the fetch timestamp; identity stays put.
-        title: j.title,
-        company: j.company,
-        location: j.location,
-        remote: j.remote,
-        tags: j.tags,
-        category: j.category,
-        employmentType: j.employmentType,
-        salaryMin: j.salaryMin,
-        salaryMax: j.salaryMax,
-        salaryCurrency: j.salaryCurrency,
-        salaryRaw: j.salaryRaw,
-        url: j.url,
-        description: j.description,
-        postedAt: j.postedAt,
-        fetchedAt,
-        // company/title can change on re-fetch → keep merge_key in lockstep.
-        mergeKey,
-        // JD text can change on re-fetch → re-screen eligibility in lockstep too.
-        eligibility: screen.status,
-        eligibilityReason,
-      },
-    })
-    .run();
-  return dedupKey;
+
+  const args: InValue[] = [
+    j.source,
+    j.sourceId,
+    j.title,
+    j.company,
+    j.location,
+    j.remote ? 1 : 0,
+    JSON.stringify(j.tags),
+    j.category,
+    j.employmentType,
+    j.salaryMin,
+    j.salaryMax,
+    j.salaryCurrency,
+    j.salaryRaw,
+    j.url,
+    j.description,
+    j.postedAt,
+    fetchedAt,
+    dedupKey,
+    mergeKey,
+    screen.status,
+    eligibilityReason,
+  ];
+  return { dedupKey, args };
 }
 
 /**
- * Fetch every enabled connector, normalize, and upsert into `db`. Each source
- * is isolated: a disabled source is "skipped", a throwing source is "error",
- * and neither stops the rest. Re-running is idempotent (upsert on dedup_key).
+ * Fetch every enabled connector, normalize, and upsert into the DB. Each
+ * source is isolated: a disabled source is "skipped", a throwing source is
+ * "error", and neither stops the rest. Re-running is idempotent (upsert on
+ * dedup_key). Rows are batched via raw `client.batch()` in chunks of
+ * UPSERT_CHUNK_SIZE for performance against remote (Turso) databases.
  */
 export async function refresh(
-  db: DbHandle,
+  bundle: DbBundle,
   opts: RefreshOpts = {}
 ): Promise<RefreshResult> {
+  const { client } = bundle;
   const list = opts.connectors ?? defaultConnectors;
   const fetchedAt = (opts.now ?? (() => new Date().toISOString()))();
   const sources: SourceResult[] = [];
@@ -108,17 +130,30 @@ export async function refresh(
     }
     try {
       const fetched = await connector.fetch();
-      const seen = new Set<string>();
+
+      // In-memory dedupe by dedupKey, last-wins, before writing.
+      const byKey = new Map<string, PreparedRow>();
       for (const j of fetched) {
-        const key = await upsert(db, j, fetchedAt);
-        seen.add(key);
-        upsertedKeys.add(key);
+        const row = prepareRow(j, fetchedAt);
+        byKey.set(row.dedupKey, row);
       }
+      const rows = [...byKey.values()];
+
+      for (let i = 0; i < rows.length; i += UPSERT_CHUNK_SIZE) {
+        const chunk = rows.slice(i, i + UPSERT_CHUNK_SIZE);
+        if (chunk.length === 0) continue;
+        await client.batch(
+          chunk.map((row) => ({ sql: INSERT_SQL, args: row.args })),
+          "write"
+        );
+      }
+
+      for (const key of byKey.keys()) upsertedKeys.add(key);
       sources.push({
         source: connector.name,
         label: connector.label,
         status: "ok",
-        count: seen.size,
+        count: byKey.size,
       });
     } catch (err) {
       sources.push({

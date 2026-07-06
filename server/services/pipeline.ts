@@ -320,7 +320,7 @@ export async function runPipeline(
 
   try {
     if (opts.refresh !== false) {
-      status.refresh = await refresh(bundle.db, {
+      status.refresh = await refresh(bundle, {
         connectors: opts.connectors ?? pipelineConnectors(),
       });
     }
