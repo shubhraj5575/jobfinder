@@ -36,8 +36,13 @@ export const KEYWORD_CAP = 30;
 export const COVERAGE_WEIGHT = 0.7;
 export const EMBED_WEIGHT = 0.3;
 
-/** Boost multiplier applied to lexicon terms' frequency-based weight. */
-const LEXICON_BOOST = 3;
+/** Boost multiplier applied to lexicon terms' frequency-based weight.
+ *  Calibration: at 3, incidental About-us prose in verbose JDs held ~16% of
+ *  total keyword weight, capping an ideal (all-skills) resume at ~84 — below
+ *  the P1.2 retry-at-70 gate's safety margin. 4 keeps hard skills dominant
+ *  (ideal resume ≥85, see the calibration regression test) without erasing
+ *  frequency differences between skills. */
+const LEXICON_BOOST = 4;
 
 /**
  * Curated English stopwords — closed-class words with no signal for ATS
@@ -56,7 +61,7 @@ const STOPWORDS = new Set([
   "his", "her", "its", "who", "whom", "which", "what", "when", "where", "why",
   "how", "all", "any", "both", "each", "few", "more", "most", "other", "some",
   "such", "no", "nor", "not", "only", "own", "same", "too", "very", "just",
-  "not", "s", "t", "don", "now", "also", "into", "per", "etc", "using",
+  "s", "t", "don", "now", "also", "per", "etc", "using",
 ]);
 
 /**
@@ -77,7 +82,10 @@ const JD_NOISE = new Set([
   "qualification", "degree", "bachelor", "bachelors", "communication",
   "communications", "background", "related", "help", "helping", "new",
   "across", "within", "must", "good", "high", "level", "levels", "day",
-  "daily", "ad-hoc", "adhoc", "independently", "supporting", "support",
+  // "ad-hoc" normalizes to the two tokens "ad" + "hoc" (punctuation is
+  // stripped BEFORE the noise check), so list the post-normalization tokens.
+  // "adhoc" covers the unhyphenated single-token spelling.
+  "daily", "ad", "hoc", "adhoc", "independently", "supporting", "support",
   "partnering", "partner", "partners", "broader", "growing", "comfortable",
 ]);
 
@@ -136,11 +144,16 @@ function normalizeTerm(term: string): string {
 }
 
 const NORMALIZED_LEXICON: string[] = CURATED_SKILLS.map(normalizeTerm);
+const NORMALIZED_LEXICON_SET = new Set(NORMALIZED_LEXICON);
 
 /** Map normalized lexicon key -> original readable spelling (e.g.
  *  "a b testing" -> "a/b testing"), so extractKeywords can match internally
  *  on normalized text but emit the human-readable term for display/lookup. */
 const LEXICON_DISPLAY = new Map(CURATED_SKILLS.map((s) => [normalizeTerm(s), s]));
+
+/** All-digit tokens ("3", "100000") are JD noise (years, salaries, headcount);
+ *  alphanumerics like "401k" stay. */
+const ALL_DIGITS = /^\d+$/;
 
 /** Tokenize already-normalized text into words. */
 function tokenize(normalized: string): string[] {
@@ -155,11 +168,19 @@ function isStopword(tok: string): boolean {
  * Extract weighted ATS keywords from a job description.
  *
  * - Normalizes (HTML-stripped, lowercased, punctuation-stripped) text.
- * - Counts unigram + bigram frequency, dropping stopwords/JD-noise (bigrams
- *   only when NEITHER token is a stopword/noise word).
+ * - Counts unigram frequency, dropping stopwords/JD-noise and all-digit
+ *   tokens. Bigrams are counted ONLY when they are lexicon phrases — a
+ *   non-lexicon bigram's component unigrams already carry its signal, and
+ *   emitting both double-charged verbose JDs with prose bigrams (calibration:
+ *   this alone lifted the ideal-resume ceiling from ~76 to high 80s).
  * - Any CURATED_SKILLS lexicon term found in the JD is always included (even
  *   at frequency 1) with a boosted weight — hard skills matter more than raw
  *   frequency for ATS purposes.
+ * - Fragments of matched multiword lexicon terms are suppressed: once
+ *   "a/b testing" matches, its sub-phrases ("b", "testing", "b testing")
+ *   must not also emit as keywords — junk like "b" would otherwise match any
+ *   "plan b" in a resume. Fragments that are lexicon hits themselves (e.g.
+ *   "sql" inside "sql server") are kept.
  * - Weights are frequency-based (lexicon-boosted), then min-max normalized to
  *   0–100 so downstream scoring (coverageScore) is stable regardless of JD
  *   length. Capped to the top KEYWORD_CAP by weight.
@@ -173,21 +194,20 @@ export function extractKeywords(jobDescription: string): AtsKeyword[] {
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
-    if (!isStopword(tok)) {
+    if (!isStopword(tok) && !ALL_DIGITS.test(tok)) {
       counts.set(tok, (counts.get(tok) ?? 0) + 1);
     }
     if (i < tokens.length - 1) {
-      const next = tokens[i + 1];
-      if (!isStopword(tok) && !isStopword(next)) {
-        const bigram = `${tok} ${next}`;
+      const bigram = `${tok} ${tokens[i + 1]}`;
+      if (NORMALIZED_LEXICON_SET.has(bigram)) {
         counts.set(bigram, (counts.get(bigram) ?? 0) + 1);
       }
     }
   }
 
   // Lexicon terms are always included, even at frequency 0 occurrences found
-  // via substring-in-normalized-text (covers multiword phrases whose pieces
-  // may individually be filtered, e.g. none here, but keeps this robust).
+  // via substring-in-normalized-text (covers 3+-word phrases like
+  // "a b testing" and phrases whose pieces are individually filtered).
   const lexiconHits = new Set<string>();
   for (let i = 0; i < NORMALIZED_LEXICON.length; i++) {
     const normTerm = NORMALIZED_LEXICON[i];
@@ -200,6 +220,22 @@ export function extractKeywords(jobDescription: string): AtsKeyword[] {
       if (!counts.has(normTerm)) counts.set(normTerm, 1);
     }
   }
+
+  // Fragment suppression: drop every strict contiguous sub-phrase of each
+  // matched multiword lexicon term, unless the fragment is itself a lexicon
+  // hit. Without this, "power bi" also emits "power" and "bi" at full weight.
+  const suppress = new Set<string>();
+  for (const hit of lexiconHits) {
+    const parts = hit.split(" ");
+    if (parts.length < 2) continue;
+    for (let len = 1; len < parts.length; len++) {
+      for (let start = 0; start + len <= parts.length; start++) {
+        const frag = parts.slice(start, start + len).join(" ");
+        if (!lexiconHits.has(frag)) suppress.add(frag);
+      }
+    }
+  }
+  for (const frag of suppress) counts.delete(frag);
 
   if (counts.size === 0) return [];
 

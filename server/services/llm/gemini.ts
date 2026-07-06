@@ -1,21 +1,20 @@
-import type { CompleteOpts, LlmProvider } from "./types.ts";
+import type { CompleteOpts, EmbedOpts, LlmProvider } from "./types.ts";
 import { postJson } from "./http.ts";
 
 /**
  * Google Gemini adapter (free-tier default). Set GEMINI_MODEL to override the
  * model if the default id isn't available on your key's tier.
  */
-// text-embedding-004: current free-tier Gemini embedding model (separate
-// endpoint/model family from the chat models above — do NOT reuse `model`).
-// Override with GEMINI_EMBED_MODEL if your tier offers a newer one.
-const EMBED_MODEL = process.env.GEMINI_EMBED_MODEL || "text-embedding-004";
-
 export function geminiProvider(): LlmProvider {
   const apiKey = process.env.GEMINI_API_KEY ?? "";
   // gemini-2.5-flash: current free-tier flash (verified 2026-06; the older
   // gemini-2.0-flash was shut down). Override with GEMINI_MODEL if your tier
   // offers a newer one (e.g. gemini-3.5-flash / gemini-3.1-flash-lite).
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  // text-embedding-004: current free-tier Gemini embedding model (separate
+  // endpoint/model family from the chat models — do NOT reuse `model`).
+  // Override with GEMINI_EMBED_MODEL if your tier offers a newer one.
+  const embedModel = process.env.GEMINI_EMBED_MODEL || "text-embedding-004";
   return {
     name: "gemini",
     model,
@@ -45,26 +44,31 @@ export function geminiProvider(): LlmProvider {
       if (!text) throw new Error("gemini: empty response");
       return text;
     },
-    async embed(texts: string[]): Promise<number[][]> {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:batchEmbedContents?key=${encodeURIComponent(
+    async embed(texts: string[], opts: EmbedOpts = {}): Promise<number[][]> {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${embedModel}:batchEmbedContents?key=${encodeURIComponent(
         apiKey
       )}`;
       const data = await postJson(url, {
+        timeoutMs: opts.timeoutMs,
         body: {
           requests: texts.map((text) => ({
-            model: `models/${EMBED_MODEL}`,
+            model: `models/${embedModel}`,
             content: { parts: [{ text }] },
           })),
         },
       });
       const embeddings = data?.embeddings ?? [];
-      const vectors = embeddings.map((e: any) =>
-        Array.isArray(e?.values) ? e.values : []
-      );
-      if (vectors.length !== texts.length) {
+      if (embeddings.length !== texts.length) {
         throw new Error("gemini: embedding count mismatch");
       }
-      return vectors;
+      return embeddings.map((e: any) => {
+        // Missing/empty values is a malformed response, not a usable vector —
+        // throw (symmetric with the count-mismatch throw) so callers degrade.
+        if (!Array.isArray(e?.values) || e.values.length === 0) {
+          throw new Error("gemini: empty embedding values");
+        }
+        return e.values;
+      });
     },
   };
 }

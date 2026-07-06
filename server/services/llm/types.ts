@@ -1,3 +1,9 @@
+/** Options for a single embed() call. */
+export interface EmbedOpts {
+  /** Per-call timeout override (ms) — mirrors CompleteOpts.timeoutMs. */
+  timeoutMs?: number;
+}
+
 /** Options for a single completion. JD/profile are truncated by callers. */
 export interface CompleteOpts {
   /** Hard cap on output tokens (enforced on every call — free-tier guardrail). */
@@ -29,5 +35,5 @@ export interface LlmProvider {
    * Callers (e.g. ats.ts) must treat a missing embed(), a throw, or malformed
    * output as "no embedding available" and degrade gracefully — never hard-fail.
    */
-  embed?(texts: string[]): Promise<number[][]>;
+  embed?(texts: string[], opts?: EmbedOpts): Promise<number[][]>;
 }

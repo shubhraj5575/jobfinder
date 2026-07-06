@@ -78,10 +78,44 @@ describe("extractKeywords", () => {
     expect(terms.some((t) => t.includes("<") || t.includes(">") || /\bli\b/.test(t))).toBe(false);
   });
 
-  it("extracts bigrams when neither token is a stopword", () => {
+  it("extracts lexicon bigrams but drops non-lexicon bigrams", () => {
     const terms = keywords.map((k) => k.term);
-    // "requirements gathering" is both a lexicon phrase and a natural bigram.
+    // Lexicon phrases come through as phrases...
     expect(terms).toContain("requirements gathering");
+    // ...but free bigrams don't: their component unigrams already carry the
+    // signal, and emitting both double-charged verbose JDs (calibration).
+    expect(terms).not.toContain("product decisions");
+  });
+
+  it("suppresses fragments of matched multiword lexicon terms", () => {
+    const terms = keywords.map((k) => k.term);
+    // "a/b testing" matched -> its sub-phrases must not also emit ("b" would
+    // match any "plan b" in a resume at full weight).
+    expect(terms).not.toContain("b");
+    expect(terms).not.toContain("b testing");
+    expect(terms).not.toContain("testing");
+    // "power bi" matched -> "power" and "bi" suppressed.
+    expect(terms).not.toContain("power");
+    expect(terms).not.toContain("bi");
+    // "stakeholder management" matched -> components suppressed.
+    expect(terms).not.toContain("stakeholder");
+    expect(terms).not.toContain("management");
+  });
+
+  it("keeps a fragment that is itself a matched lexicon term (sql inside sql server)", () => {
+    const kws = extractKeywords("<p>Experience with SQL Server administration and writing SQL.</p>");
+    const terms = kws.map((k) => k.term);
+    expect(terms).toContain("sql server");
+    expect(terms).toContain("sql"); // lexicon hit in its own right — not suppressed
+    expect(terms).not.toContain("server"); // plain fragment — suppressed
+  });
+
+  it("drops all-digit tokens but keeps alphanumerics", () => {
+    const kws = extractKeywords("<p>3+ years working with 401k plans and budgets of 100000 dollars.</p>");
+    const terms = kws.map((k) => k.term);
+    expect(terms).not.toContain("3");
+    expect(terms).not.toContain("100000");
+    expect(terms).toContain("401k");
   });
 
   it("caps the list at KEYWORD_CAP entries", () => {
@@ -104,6 +138,83 @@ describe("extractKeywords", () => {
 
   it("returns [] when the JD has no meaningful (non-stopword) content", () => {
     expect(extractKeywords("<p>the and of in a to</p>")).toEqual([]);
+  });
+});
+
+// Reviewer-traced calibration scenario: a verbose corporate JD (About-us
+// prose + responsibilities prose) where a resume containing EVERY real skill
+// previously scored 76 — meaning P1.2's retry-at-70 gate would misfire on
+// perfectly tailored resumes. After the calibration fixes (lexicon-only
+// bigrams, fragment suppression, numeric filter, lexicon boost), the ideal
+// resume must stay >= 85 so the 70 threshold keeps a real safety margin.
+// This test PINS the retry gate: if extraction changes push the ideal-resume
+// ceiling back below 85, the P1.2 tailoring loop will retry forever on JDs
+// like this one — fail here first.
+describe("calibration regression: verbose JD vs ideal resume", () => {
+  const VERBOSE_JD = `
+<h2>About us</h2>
+<p>Acme Global Solutions is an award-winning, fast-growing technology company serving
+millions of customers worldwide. Our mission is to empower businesses through innovative
+digital transformation. We celebrate diversity and are committed to building an inclusive
+environment where everyone can thrive. Our offices span twelve countries and our people
+are our greatest asset.</p>
+<h2>The role</h2>
+<p>As a Business Analyst you will partner with product managers, engineers, and senior
+leadership to turn data into decisions. You will be responsible for translating business
+requirements into clear specifications, running analyses on large datasets, and presenting
+findings to stakeholders across the organization.</p>
+<h2>Responsibilities</h2>
+<ul>
+<li>Gather and document business requirements from stakeholders across departments.</li>
+<li>Write SQL queries to analyze large datasets and build dashboards in Power BI.</li>
+<li>Perform ad-hoc analysis in Excel and present insights via PowerPoint.</li>
+<li>Design and run A/B testing to evaluate product changes.</li>
+<li>Track KPI performance and support forecasting for quarterly planning.</li>
+<li>Facilitate agile ceremonies and manage the backlog in Jira.</li>
+<li>3+ years of relevant experience preferred; a bachelor degree is required.</li>
+</ul>
+`;
+
+  // Contains every real skill/requirement in the JD, phrased the way a
+  // tailored resume mirrors JD language — but NOT the About-us marketing prose.
+  const IDEAL_RESUME = `
+# Jane Doe — Business Analyst
+
+## Skills
+- SQL, Excel, PowerPoint, Power BI
+- A/B testing, forecasting, KPI dashboards
+- Jira, agile, stakeholder management, requirements gathering
+
+## Experience
+**Business Analyst, Beta Corp**
+- Wrote complex SQL queries over large datasets to answer product questions for leadership.
+- Built Power BI dashboards tracking KPI performance for quarterly planning and forecasting.
+- Designed and ran A/B testing to evaluate product changes; presented findings to stakeholders.
+- Gathered and documented business requirements and translated them into clear specifications.
+- Performed ad-hoc analysis in Excel and presented insights via PowerPoint.
+- Facilitated agile ceremonies and managed the backlog in Jira.
+`;
+
+  it("ideal resume scores >= 85 on a verbose corporate JD (retry-at-70 gate stays sound)", () => {
+    const keywords = extractKeywords(VERBOSE_JD);
+    const result = coverageScore(IDEAL_RESUME, keywords);
+    expect(result.score).toBeGreaterThanOrEqual(85);
+    // Everything missing should be About-us marketing prose or morphological
+    // variants — never a lexicon skill (those all match).
+    const lexiconMissing = result.missing.filter((t) =>
+      ["sql", "excel", "power bi", "powerpoint", "a/b testing", "kpi",
+       "forecasting", "agile", "jira", "dashboards", "business requirements"].includes(t)
+    );
+    expect(lexiconMissing).toEqual([]);
+  });
+
+  it("still discriminates: an unrelated resume scores far below the 70 gate", () => {
+    const keywords = extractKeywords(VERBOSE_JD);
+    const weak = coverageScore(
+      "# John Smith — Graphic Designer\n- Adobe Photoshop, Illustrator, InDesign\n- Brand identity and typography",
+      keywords
+    );
+    expect(weak.score).toBeLessThan(20);
   });
 });
 
@@ -278,6 +389,32 @@ describe("atsScore", () => {
     // cos=0.6 -> round(0.7*100 + 0.3*0.6*100) = round(70 + 18) = 88.
     expect(result.score).toBe(100);
     expect(result.blended).toBe(88);
+  });
+
+  it("zero embedding vectors produce no NaN — cosine treated as 0, blends to the coverage floor", async () => {
+    const provider = fakeProvider(async () => [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]);
+    const result = await atsScore(jd, resumeFull, provider);
+    // Zero-magnitude vectors are finite and well-formed, so the blend runs;
+    // cosineSimilarity returns 0 (not NaN) -> round(0.7*100 + 0) = 70.
+    expect(result.method).toBe("blended");
+    expect(Number.isNaN(result.blended)).toBe(false);
+    expect(result.blended).toBe(70);
+  });
+
+  it("negative cosine with zero coverage clamps the blended score to 0", async () => {
+    const provider = fakeProvider(async () => [
+      [1, 0],
+      [-1, 0], // cos = -1
+    ]);
+    // Zero-coverage resume: blended raw = 0.7*0 + 0.3*(-1)*100 = -30 -> clamp 0.
+    const zeroResume = "# Resume\nExpert baker and yoga instructor.";
+    const result = await atsScore(jd, zeroResume, provider);
+    expect(result.method).toBe("blended");
+    expect(result.score).toBe(0);
+    expect(result.blended).toBe(0);
   });
 
   it("empty JD short-circuits to coverage-100 without calling embed()", async () => {
