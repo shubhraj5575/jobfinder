@@ -139,6 +139,28 @@ export interface StatusHistory {
   at: string;
 }
 
+export interface EmailRow {
+  id: number;
+  messageId: string;
+  uid: number;
+  mailbox: string;
+  fromAddress: string;
+  subject: string;
+  bodyText: string;
+  receivedAt: string;
+  classification: "rejection" | "offer" | "interview" | "applied_confirmation" | "other";
+  confidence: number;
+  matchedApplicationId: number | null;
+  needsReview: boolean;
+  createdAt: string;
+}
+
+export interface EmailStatus {
+  configured: boolean;
+  sync: { mailbox: string; uidValidity: number | null; lastUid: number | null; lastPolledAt: string }[];
+  counts: { total: number; review: number };
+}
+
 export interface Filters {
   q: string;
   sources: string[];

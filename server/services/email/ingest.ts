@@ -45,7 +45,7 @@ function confidenceMin(): number {
   return Number.isFinite(n) && n > 0 ? n : 0.8;
 }
 
-function targetStatus(label: string): ApplicationStatus | null {
+export function targetStatusForEmail(label: string): ApplicationStatus | null {
   if (label === "applied_confirmation") return "Applied";
   if (label === "interview") return "Interviewing";
   if (label === "offer") return "Offer";
@@ -53,7 +53,7 @@ function targetStatus(label: string): ApplicationStatus | null {
   return null;
 }
 
-function canMove(from: ApplicationStatus, to: ApplicationStatus): boolean {
+export function canMoveEmailStatus(from: ApplicationStatus, to: ApplicationStatus): boolean {
   if (from === to) return false;
   if (to === "Rejected") return from !== "Offer";
   if (from === "Rejected") return false;
@@ -134,7 +134,7 @@ export async function ingestEmail(
 
     const classification = await classifyEmail(message, { provider: opts.provider });
     const match = await matchEmailToApplication(db, message);
-    const target = targetStatus(classification.label);
+    const target = targetStatusForEmail(classification.label);
     const confident =
       classification.confidence >= (opts.confidenceMin ?? confidenceMin()) &&
       match.applicationId != null &&
@@ -149,7 +149,7 @@ export async function ingestEmail(
         .from(applications)
         .where(eq(applications.id, match.applicationId))
         .get();
-      if (app && canMove(app.status, target)) {
+      if (app && canMoveEmailStatus(app.status, target)) {
         await recordStatusChange(db, app.id, target, {
           source: "email",
           note: message.subject,

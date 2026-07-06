@@ -6,6 +6,8 @@ import type {
   Application,
   AnswerBankRow,
   BoardType,
+  EmailRow,
+  EmailStatus,
   Filters,
   Job,
   JobMatch,
@@ -98,6 +100,25 @@ export const api = {
     http<{ ok: true }>(`/api/events/${id}`, { method: "DELETE" }),
   history: (applicationId: number) =>
     http<StatusHistory[]>(`/api/applications/${applicationId}/history`),
+  emailStatus: () => http<EmailStatus>("/api/email/status"),
+  pollEmail: () =>
+    http<{
+      fetched: number;
+      inserted: number;
+      duplicates: number;
+      moved: number;
+      eventsCreated: number;
+      needsReview: number;
+    }>("/api/email/poll", { method: "POST" }),
+  emails: (filter: "review" | "all" = "review") =>
+    http<EmailRow[]>(`/api/emails?filter=${filter}`),
+  linkEmail: (id: number, body: { applicationId: number; move?: boolean }) =>
+    http<EmailRow>(`/api/emails/${id}/link`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  dismissEmail: (id: number) =>
+    http<EmailRow>(`/api/emails/${id}/dismiss`, { method: "POST" }),
   /** Direct download URLs for a tailored doc's exports (PDF/DOCX resume, PDF cover letter). */
   resumePdfUrl: (docId: number) => `/api/tailored/${docId}/resume.pdf`,
   resumeDocxUrl: (docId: number) => `/api/tailored/${docId}/resume.docx`,

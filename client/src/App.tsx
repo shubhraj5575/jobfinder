@@ -23,8 +23,17 @@ import Companies from "./components/Companies";
 import ProfileEditor from "./components/ProfileEditor";
 import AnswerBank from "./components/AnswerBank";
 import Matches from "./components/Matches";
+import Inbox from "./components/Inbox";
 
-type View = "search" | "matches" | "board" | "stats" | "companies" | "profile" | "answers";
+type View =
+  | "search"
+  | "matches"
+  | "board"
+  | "inbox"
+  | "stats"
+  | "companies"
+  | "profile"
+  | "answers";
 
 export default function App() {
   const [view, setView] = useState<View>("search");
@@ -280,6 +289,7 @@ export default function App() {
             />
           )}
           {view === "stats" && <StatsPanel stats={stats} />}
+          {view === "inbox" && <Inbox showToast={showToast} />}
           {view === "companies" && (
             <Companies onChanged={loadMeta} showToast={showToast} />
           )}
@@ -364,6 +374,7 @@ function Header({
     { key: "search", label: "Search" },
     { key: "matches", label: "✨ Matches" },
     { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}` },
+    { key: "inbox", label: "Inbox" },
     { key: "stats", label: "Stats" },
     { key: "companies", label: "Companies" },
     { key: "profile", label: "Profile" },
