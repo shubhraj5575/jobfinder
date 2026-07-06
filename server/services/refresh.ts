@@ -4,6 +4,7 @@ import { buildDedupKey, buildMergeKey } from "../connectors/normalize.ts";
 import { connectors as defaultConnectors } from "../connectors/registry.ts";
 import type { Connector, NormalizedJob } from "../connectors/types.ts";
 import { screenJob } from "./eligibility.ts";
+import { extractDeadline } from "./deadline.ts";
 
 export interface SourceResult {
   source: string;
@@ -36,6 +37,8 @@ interface RowCtx {
   mergeKey: string;
   eligibility: string;
   eligibilityReason: string | null;
+  deadline: string | null;
+  deadlineSource: "regex" | "none";
 }
 
 /**
@@ -67,6 +70,8 @@ const COLUMN_SPECS: { col: string; val: (j: NormalizedJob, ctx: RowCtx) => InVal
   { col: "merge_key", val: (_j, ctx) => ctx.mergeKey },
   { col: "eligibility", val: (_j, ctx) => ctx.eligibility },
   { col: "eligibility_reason", val: (_j, ctx) => ctx.eligibilityReason },
+  { col: "deadline", val: (_j, ctx) => ctx.deadline },
+  { col: "deadline_source", val: (_j, ctx) => ctx.deadlineSource },
 ];
 
 const COLUMNS = COLUMN_SPECS.map((s) => s.col);
@@ -95,12 +100,17 @@ function prepareRow(j: NormalizedJob, fetchedAt: string): PreparedRow {
   const mergeKey = buildMergeKey({ company: j.company, title: j.title });
   // Free regex eligibility pre-screen — 'blocked' rows never reach the LLM.
   const screen = screenJob({ title: j.title, location: j.location, description: j.description });
+  // Regex deadline scanning is deterministic from the posting text and runs
+  // before scoring; the LLM only fills rows where this found nothing.
+  const deadline = extractDeadline(j.description, j.postedAt);
   const ctx: RowCtx = {
     fetchedAt,
     dedupKey,
     mergeKey,
     eligibility: screen.status,
     eligibilityReason: screen.reasons.join("; ") || null,
+    deadline: deadline.deadline,
+    deadlineSource: deadline.source,
   };
   return { dedupKey, args: COLUMN_SPECS.map((s) => s.val(j, ctx)) };
 }

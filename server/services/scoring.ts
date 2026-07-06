@@ -33,6 +33,14 @@ function clampScore(n: unknown): number {
   return Math.max(0, Math.min(100, v));
 }
 
+function parseDeadline(v: unknown): string | null {
+  if (typeof v !== "string" || !v.trim()) return null;
+  const s = v.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 /** Parse the model's JSON, tolerating ```json fences and surrounding prose. */
 function parseScore(text: string): {
   score: number;
@@ -41,6 +49,7 @@ function parseScore(text: string): {
   dimensions: MatchDimensions | null;
   eligible: boolean | null;
   eligibilityFlags: string[] | null;
+  deadline: string | null;
 } {
   let raw = text.trim();
   const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -64,6 +73,7 @@ function parseScore(text: string): {
     eligibilityFlags: Array.isArray(elig?.flags)
       ? elig.flags.filter((f: unknown): f is string => typeof f === "string")
       : null,
+    deadline: parseDeadline(obj.deadline),
   };
 }
 
@@ -84,7 +94,8 @@ function buildPrompt(
     `"rationale": <one sentence>, "dimensions": {`,
     `"skills":{"score":0-100,"note":""},"seniority":{"score":0-100,"note":""},`,
     `"domain":{"score":0-100,"note":""},"location":{"score":0-100,"note":""}},`,
-    `"eligibility":{"eligible":<true|false>,"flags":[<short strings>]}}`,
+    `"eligibility":{"eligible":<true|false>,"flags":[<short strings>]},`,
+    `"deadline":<ISO date/datetime string or null>}`,
     "Scoring guide (A=90+ exceptional fit, B=75-89 strong, C=60-74 partial, D=40-59 weak, F=<40 poor).",
     "`archetype` is the candidate role this job best fits.",
     "`eligibility.eligible` is false ONLY when the candidate cannot realistically apply:",
@@ -154,6 +165,14 @@ export async function scoreJob(
   });
   const parsed = parseScore(text);
   const now = new Date().toISOString();
+
+  if (parsed.deadline && job.deadlineSource === "none") {
+    await db
+      .update(jobs)
+      .set({ deadline: parsed.deadline, deadlineSource: "llm" })
+      .where(eq(jobs.id, jobId))
+      .run();
+  }
 
   await db.insert(jobMatches)
     .values({

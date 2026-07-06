@@ -11,6 +11,7 @@ import { getProfile } from "./profile.ts";
 import { screenJob } from "./eligibility.ts";
 import { indiaLocationSql } from "./geo.ts";
 import { getProvider, type LlmProvider } from "./llm/index.ts";
+import { createEvent, seedStatusHistory } from "./applicationEvents.ts";
 
 /**
  * The one-click pipeline: refresh sources → screen + pick remote/India jobs
@@ -258,11 +259,12 @@ const QUALIFY_WHERE = `
   AND coalesce(j.eligibility, '') != 'blocked'`;
 
 /** Auto-track qualifying matches not yet on the board: status Saved, an
- *  "Apply" next-step 24h out (lands on the calendar feed), and a note saying
- *  the pipeline queued it. Existing applications are never touched. */
+ *  apply_deadline event (job deadline when known, else 24h out), and a note
+ *  saying the pipeline queued it. Existing applications are never touched. */
 async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
   const res = await bundle.client.execute({
-    sql: `SELECT m.job_id id, m.match_score score, j.eligibility, j.eligibility_reason reason
+    sql: `SELECT m.job_id id, m.match_score score, j.eligibility, j.eligibility_reason reason,
+                 j.deadline deadline
           FROM job_matches m
           JOIN jobs j ON j.id = m.job_id
           LEFT JOIN applications a ON a.job_id = m.job_id
@@ -274,6 +276,7 @@ async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
 
   const now = new Date().toISOString();
   const applyBy = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+  let queued = 0;
   for (const r of res.rows) {
     const row = r as Record<string, unknown>;
     const note = [
@@ -282,7 +285,7 @@ async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
     ]
       .filter(Boolean)
       .join("\n");
-    await bundle.db
+    const app = await bundle.db
       .insert(applications)
       .values({
         jobId: Number(row.id),
@@ -290,13 +293,22 @@ async function autoQueue(bundle: DbBundle, minScore: number): Promise<number> {
         notes: note,
         createdAt: now,
         updatedAt: now,
-        nextEventAt: applyBy,
-        nextEventTitle: "Apply",
       })
       .onConflictDoNothing()
-      .run();
+      .returning()
+      .get();
+    if (!app) continue;
+    await seedStatusHistory(bundle.db, app.id, "Saved", { source: "pipeline", at: now });
+    await createEvent(bundle.db, {
+      applicationId: app.id,
+      kind: "apply_deadline",
+      title: "Apply",
+      at: typeof row.deadline === "string" && row.deadline ? row.deadline : applyBy,
+      source: "pipeline",
+    });
+    queued++;
   }
-  return res.rows.length;
+  return queued;
 }
 
 /** Qualifying matches with no tailored docs yet, best first, capped. */

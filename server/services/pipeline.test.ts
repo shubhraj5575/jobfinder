@@ -1,6 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { eq } from "drizzle-orm";
 import { createDb, type DbBundle } from "../db/index.ts";
-import { jobs, jobMatches, applications, tailoredDocs, resumeProfile } from "../db/schema.ts";
+import {
+  jobs,
+  jobMatches,
+  applications,
+  applicationEvents,
+  statusHistory,
+  tailoredDocs,
+  resumeProfile,
+} from "../db/schema.ts";
 import {
   selectCandidates,
   rolePatternsFrom,
@@ -376,9 +385,13 @@ describe("runPipeline — refresh + score", () => {
 });
 
 describe("runPipeline — auto-queue + auto-tailor", () => {
-  it("queues eligible high-scorers onto the board with an Apply next-step", async () => {
+  it("queues eligible high-scorers onto the board with an Apply deadline event", async () => {
     await seedProfile();
-    const hi = await seedJob({ title: "Business Analyst" });
+    const hi = await seedJob({
+      title: "Business Analyst",
+      deadline: "2026-07-20",
+      deadlineSource: "regex",
+    });
     await seedJob({ title: "Data Analyst" }); // will score below threshold? no — same provider
     const provider = autoProvider(85);
 
@@ -391,7 +404,31 @@ describe("runPipeline — auto-queue + auto-tailor", () => {
     expect(app.status).toBe("Saved");
     expect(app.notes).toMatch(/auto-queued/i);
     expect(app.nextEventTitle).toBe("Apply");
-    expect(app.nextEventAt).toBeTruthy();
+    expect(app.nextEventAt).toBe("2026-07-20");
+
+    const events = await bundle.db
+      .select()
+      .from(applicationEvents)
+      .where(eq(applicationEvents.applicationId, app.id))
+      .all();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "apply_deadline",
+      source: "pipeline",
+      at: "2026-07-20",
+    });
+
+    const history = await bundle.db
+      .select()
+      .from(statusHistory)
+      .where(eq(statusHistory.applicationId, app.id))
+      .all();
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      fromStatus: null,
+      toStatus: "Saved",
+      source: "pipeline",
+    });
   });
 
   it("does not queue low scores or LLM-ineligible matches", async () => {

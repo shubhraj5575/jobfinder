@@ -1,5 +1,6 @@
 import type {
   ApplicationPatch,
+  ApplicationEvent,
   ApplicationStatus,
   ApplicationWithJob,
   Application,
@@ -15,6 +16,7 @@ import type {
   RefreshResult,
   SavedSearch,
   Stats,
+  StatusHistory,
   TailoredDoc,
   WatchlistCompany,
 } from "./types";
@@ -73,6 +75,29 @@ export const api = {
   icsUrl: (id: number) => `/api/applications/${id}/calendar.ics`,
   /** Subscribable all-events feed — paste into Google/Apple "add calendar from URL". */
   calendarFeedUrl: () => `${window.location.origin}/api/calendar.ics`,
+  events: (applicationId: number) =>
+    http<ApplicationEvent[]>(`/api/applications/${applicationId}/events`),
+  createEvent: (
+    applicationId: number,
+    body: Pick<ApplicationEvent, "kind" | "title" | "at"> &
+      Partial<Pick<ApplicationEvent, "durationMinutes" | "notes">>
+  ) =>
+    http<ApplicationEvent>(`/api/applications/${applicationId}/events`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateEvent: (
+    id: number,
+    patch: Partial<Pick<ApplicationEvent, "kind" | "title" | "at" | "durationMinutes" | "notes" | "completed">>
+  ) =>
+    http<ApplicationEvent>(`/api/events/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteEvent: (id: number) =>
+    http<{ ok: true }>(`/api/events/${id}`, { method: "DELETE" }),
+  history: (applicationId: number) =>
+    http<StatusHistory[]>(`/api/applications/${applicationId}/history`),
   /** Direct download URLs for a tailored doc's exports (PDF/DOCX resume, PDF cover letter). */
   resumePdfUrl: (docId: number) => `/api/tailored/${docId}/resume.pdf`,
   resumeDocxUrl: (docId: number) => `/api/tailored/${docId}/resume.docx`,

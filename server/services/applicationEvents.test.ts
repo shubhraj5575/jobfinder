@@ -10,6 +10,7 @@ import {
   listEvents,
   listGhostedApplications,
   recordStatusChange,
+  setLegacyNextEvent,
   syncNextEvent,
   updateEvent,
 } from "./applicationEvents.ts";
@@ -102,6 +103,33 @@ describe("application event mirror", () => {
 
     expect(app?.nextEventAt).toBe("2026-07-03T00:00:00.000Z");
     expect(app?.nextEventTitle).toBe("First");
+  });
+
+  it("proxies legacy next-step patches through an other/user event", async () => {
+    const applicationId = await seedApplication();
+
+    let app = await setLegacyNextEvent(bundle.db, applicationId, {
+      at: "2099-02-01T09:00:00.000Z",
+      title: "Check portal",
+    });
+    expect(app?.nextEventAt).toBe("2099-02-01T09:00:00.000Z");
+    expect(app?.nextEventTitle).toBe("Check portal");
+    let events = await listEvents(bundle.db, applicationId);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "other", source: "user", title: "Check portal" });
+
+    app = await setLegacyNextEvent(bundle.db, applicationId, {
+      at: "2099-02-02T09:00:00.000Z",
+      title: "Follow up",
+    });
+    expect(app?.nextEventAt).toBe("2099-02-02T09:00:00.000Z");
+    events = await listEvents(bundle.db, applicationId);
+    expect(events).toHaveLength(1);
+    expect(events[0].title).toBe("Follow up");
+
+    app = await setLegacyNextEvent(bundle.db, applicationId, { at: null });
+    expect(app?.nextEventAt).toBeNull();
+    expect(await listEvents(bundle.db, applicationId)).toHaveLength(0);
   });
 
   it("clears the mirror when only past events remain", async () => {

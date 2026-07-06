@@ -102,10 +102,14 @@ export interface ApplicationPatch {
 
 export interface ApplicationWithJob extends Application {
   job: Job;
+  ghosted?: boolean;
+  daysInColumn?: number;
+  lastActivityAt?: string | null;
 }
 
 // P2.1: mirrors server/db/schema.ts EVENT_KINDS — keep both lists in sync.
 export type EventKind = "apply_deadline" | "follow_up" | "interview" | "offer_deadline" | "other";
+export type EventSource = "user" | "pipeline" | "email" | "worker" | "backfill";
 
 /** Per-application timeline entry (interview, deadline, follow-up). Wired to
  *  the UI in P2.4; the events service/routes land in a later task. */
@@ -117,10 +121,20 @@ export interface ApplicationEvent {
   at: string;
   durationMinutes: number | null;
   notes: string | null;
-  source: "user" | "pipeline" | "email" | "worker" | "backfill";
+  source: EventSource;
   completed: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface StatusHistory {
+  id: number;
+  applicationId: number;
+  fromStatus: ApplicationStatus | null;
+  toStatus: ApplicationStatus;
+  source: EventSource;
+  note: string | null;
+  at: string;
 }
 
 export interface Filters {

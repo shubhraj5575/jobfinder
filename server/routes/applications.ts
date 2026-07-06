@@ -1,9 +1,26 @@
 import { Router } from "express";
-import { eq, desc } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { getDb } from "../db/index.ts";
-import { applications, jobs, APPLICATION_STATUSES, type ApplicationStatus } from "../db/schema.ts";
+import {
+  applications,
+  applicationEvents,
+  jobs,
+  APPLICATION_STATUSES,
+  type Application,
+  type ApplicationEvent,
+  type ApplicationStatus,
+  type Job,
+} from "../db/schema.ts";
 import { getMatchesFor } from "../services/scoring.ts";
 import { buildIcs, buildCalendar, type IcsEvent } from "../services/calendar.ts";
+import {
+  getLastActivityAt,
+  isGhosted,
+  listStatusHistory,
+  recordStatusChange,
+  seedStatusHistory,
+  setLegacyNextEvent,
+} from "../services/applicationEvents.ts";
 
 export const applicationsRouter = Router();
 
@@ -21,6 +38,41 @@ function toIsoOrNull(v: unknown): string | null | undefined {
   return undefined;
 }
 
+function daysSince(iso: string | null | undefined, now = new Date()): number {
+  if (!iso) return 0;
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return 0;
+  return Math.max(0, Math.floor((now.getTime() - ms) / (24 * 60 * 60 * 1000)));
+}
+
+async function latestStatusAt(app: Application): Promise<string> {
+  const history = await listStatusHistory(getDb().db, app.id);
+  return history.at(-1)?.at ?? app.updatedAt ?? app.createdAt;
+}
+
+export function applicationEventRowToIcsEvent(r: {
+  application_events: ApplicationEvent;
+  applications: Application;
+  jobs: Job;
+}): IcsEvent {
+  return {
+    uid: `event-${r.application_events.id}@jobfinder`,
+    start: r.application_events.at,
+    summary: `${r.application_events.title} — ${r.jobs.company} (${r.jobs.title})`,
+    description: [
+      `${r.jobs.title} @ ${r.jobs.company}`,
+      `Apply/posting: ${r.jobs.url}`,
+      r.application_events.notes || "",
+      r.applications.notes || "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    url: r.jobs.url,
+    location: r.jobs.remote ? "Remote" : r.jobs.location ?? undefined,
+    durationMinutes: r.application_events.durationMinutes ?? undefined,
+  };
+}
+
 // GET /api/applications — every tracked job with its job details (Kanban data).
 // Each job carries its cached AI match (read-time, no LLM) for score chips.
 applicationsRouter.get("/applications", async (_req, res) => {
@@ -33,10 +85,19 @@ applicationsRouter.get("/applications", async (_req, res) => {
     .all();
   const matches = await getMatchesFor(db, rows.map((r) => r.jobs.id));
   res.json(
-    rows.map((r) => ({
-      ...r.applications,
-      job: { ...r.jobs, match: matches.get(r.jobs.id) ?? null },
-    }))
+    await Promise.all(
+      rows.map(async (r) => {
+        const lastActivityAt = await getLastActivityAt(db, r.applications.id, r.applications);
+        const statusAt = await latestStatusAt(r.applications);
+        return {
+          ...r.applications,
+          ghosted: isGhosted({ ...r.applications, lastActivityAt }),
+          daysInColumn: daysSince(statusAt),
+          lastActivityAt,
+          job: { ...r.jobs, match: matches.get(r.jobs.id) ?? null },
+        };
+      })
+    )
   );
 });
 
@@ -67,6 +128,7 @@ applicationsRouter.post("/applications", async (req, res) => {
     })
     .returning()
     .get();
+  await seedStatusHistory(db, row.id, status, { source: "user", at: now });
   res.status(201).json(row);
 });
 
@@ -79,35 +141,41 @@ applicationsRouter.patch("/applications/:id", async (req, res) => {
   if (!current) return res.status(404).json({ error: "Application not found" });
 
   const now = new Date().toISOString();
-  const patch: Partial<typeof applications.$inferInsert> = { updatedAt: now };
+  const patch: Partial<typeof applications.$inferInsert> = {};
 
   if (req.body?.status !== undefined) {
     if (!isStatus(req.body.status)) return res.status(400).json({ error: "Invalid status" });
-    patch.status = req.body.status;
-    // Stamp appliedAt the first time it reaches Applied.
-    if (req.body.status === "Applied" && !current.appliedAt) patch.appliedAt = now;
+    await recordStatusChange(db, id, req.body.status, { source: "user", at: now });
   }
   if (req.body?.notes !== undefined) {
     patch.notes = typeof req.body.notes === "string" ? req.body.notes : null;
   }
+  let nextEventAt: string | null | undefined;
   if (req.body?.nextEventAt !== undefined) {
     const iso = toIsoOrNull(req.body.nextEventAt);
     if (iso === undefined) return res.status(400).json({ error: "Invalid nextEventAt date" });
-    patch.nextEventAt = iso;
+    nextEventAt = iso;
   }
+  let nextEventTitle: string | null | undefined;
   if (req.body?.nextEventTitle !== undefined) {
-    patch.nextEventTitle =
+    nextEventTitle =
       typeof req.body.nextEventTitle === "string" && req.body.nextEventTitle.trim()
         ? req.body.nextEventTitle.trim()
         : null;
   }
 
-  const row = await db
-    .update(applications)
-    .set(patch)
-    .where(eq(applications.id, id))
-    .returning()
-    .get();
+  if (Object.keys(patch).length) {
+    await db
+      .update(applications)
+      .set({ ...patch, updatedAt: now })
+      .where(eq(applications.id, id))
+      .run();
+  }
+  if (nextEventAt !== undefined || nextEventTitle !== undefined) {
+    await setLegacyNextEvent(db, id, { at: nextEventAt, title: nextEventTitle });
+  }
+
+  const row = await db.select().from(applications).where(eq(applications.id, id)).get();
   res.json(row);
 });
 
@@ -119,27 +187,14 @@ applicationsRouter.get("/calendar.ics", async (_req, res) => {
   const { db } = getDb();
   const rows = await db
     .select()
-    .from(applications)
+    .from(applicationEvents)
+    .innerJoin(applications, eq(applicationEvents.applicationId, applications.id))
     .innerJoin(jobs, eq(applications.jobId, jobs.id))
-    .orderBy(desc(applications.updatedAt))
+    .where(eq(applicationEvents.completed, false))
+    .orderBy(asc(applicationEvents.at), asc(applicationEvents.id))
     .all();
 
-  const events: IcsEvent[] = rows
-    .filter((r) => r.applications.nextEventAt)
-    .map((r) => ({
-      uid: `application-${r.applications.id}@jobfinder`,
-      start: r.applications.nextEventAt!,
-      summary: `${r.applications.nextEventTitle || "Next step"} — ${r.jobs.company} (${r.jobs.title})`,
-      description: [
-        `${r.jobs.title} @ ${r.jobs.company}`,
-        `Apply/posting: ${r.jobs.url}`,
-        r.applications.notes || "",
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      url: r.jobs.url,
-      location: r.jobs.remote ? "Remote" : r.jobs.location ?? undefined,
-    }));
+  const events: IcsEvent[] = rows.map(applicationEventRowToIcsEvent);
 
   res.setHeader("Content-Type", "text/calendar; charset=utf-8");
   res.setHeader("Content-Disposition", 'inline; filename="jobfinder.ics"');
@@ -163,16 +218,35 @@ applicationsRouter.get("/applications/:id/calendar.ics", async (req, res) => {
   if (!app.nextEventAt) {
     return res.status(404).json({ error: "No next event scheduled for this application" });
   }
+  const event = await db
+    .select()
+    .from(applicationEvents)
+    .where(
+      and(
+        eq(applicationEvents.applicationId, app.id),
+        eq(applicationEvents.completed, false),
+        eq(applicationEvents.at, app.nextEventAt)
+      )
+    )
+    .orderBy(asc(applicationEvents.id))
+    .limit(1)
+    .get();
 
   const ics = buildIcs({
-    uid: `application-${app.id}@jobfinder`,
+    uid: event ? `event-${event.id}@jobfinder` : `application-${app.id}@jobfinder`,
     start: app.nextEventAt,
     summary: `${app.nextEventTitle || "Next step"} — ${job.company} (${job.title})`,
-    description: [`${job.title} @ ${job.company}`, `Apply/posting: ${job.url}`, app.notes || ""]
+    description: [
+      `${job.title} @ ${job.company}`,
+      `Apply/posting: ${job.url}`,
+      event?.notes || "",
+      app.notes || "",
+    ]
       .filter(Boolean)
       .join("\n"),
     url: job.url,
     location: job.remote ? "Remote" : job.location ?? undefined,
+    durationMinutes: event?.durationMinutes ?? undefined,
   });
 
   res.setHeader("Content-Type", "text/calendar; charset=utf-8");

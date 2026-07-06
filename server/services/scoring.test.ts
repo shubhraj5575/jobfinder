@@ -45,6 +45,16 @@ function scoreResponse(score: number) {
   });
 }
 
+function scoreResponseWithDeadline(score: number, deadline: string | null) {
+  return JSON.stringify({
+    score,
+    archetype: "ai_pm",
+    rationale: "Strong AI PM fit",
+    dimensions: {},
+    deadline,
+  });
+}
+
 let bundle: DbBundle;
 beforeEach(async () => {
   bundle = await createDb(":memory:");
@@ -89,6 +99,31 @@ describe("scoreJob — scoring + persistence", () => {
     expect(res!.provider).toBe("mock");
     expect(provider.calls).toBe(1);
     expect(await bundle.db.select().from(jobMatches).all()).toHaveLength(1);
+  });
+
+  it("writes an LLM deadline only when regex found none", async () => {
+    const id = await seedJob(bundle.db, { deadlineSource: "none", deadline: null });
+    await seedProfile(bundle.db);
+    await scoreJob(bundle.db, id, {
+      provider: new MockProvider(scoreResponseWithDeadline(82, "2026-07-30")),
+    });
+    let job = await bundle.db.select().from(jobs).where(eqId(jobs, id)).get();
+    expect(job?.deadline).toBe("2026-07-30");
+    expect(job?.deadlineSource).toBe("llm");
+
+    const regexId = await seedJob(bundle.db, {
+      sourceId: "regex",
+      dedupKey: "regex",
+      url: "https://x/regex",
+      deadline: "2026-07-20",
+      deadlineSource: "regex",
+    });
+    await scoreJob(bundle.db, regexId, {
+      provider: new MockProvider(scoreResponseWithDeadline(82, "2026-08-01")),
+    });
+    job = await bundle.db.select().from(jobs).where(eqId(jobs, regexId)).get();
+    expect(job?.deadline).toBe("2026-07-20");
+    expect(job?.deadlineSource).toBe("regex");
   });
 
   it("clamps the score into 0..100", async () => {
@@ -178,6 +213,7 @@ describe("scoring — expanded archetypes", () => {
     await scoreJob(bundle.db, id, { provider });
     expect(seenPrompt).toContain("strategy_consulting");
     expect(seenPrompt).toContain("bizops_operations");
+    expect(seenPrompt).toContain('"deadline"');
   });
 
   it("parseScore accepts archetype: bizops_operations", async () => {

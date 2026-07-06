@@ -63,6 +63,33 @@ export async function listStatusHistory(
     .all();
 }
 
+export async function seedStatusHistory(
+  db: DbHandle,
+  applicationId: number,
+  toStatus: ApplicationStatus,
+  opts: { source: EventSource; note?: string | null; at?: string }
+): Promise<StatusHistoryRow | null> {
+  const existing = await db
+    .select()
+    .from(statusHistory)
+    .where(eq(statusHistory.applicationId, applicationId))
+    .limit(1)
+    .get();
+  if (existing) return null;
+  return db
+    .insert(statusHistory)
+    .values({
+      applicationId,
+      fromStatus: null,
+      toStatus,
+      source: opts.source,
+      note: opts.note ?? null,
+      at: opts.at ?? nowIso(),
+    })
+    .returning()
+    .get();
+}
+
 export interface CreateEventInput {
   applicationId: number;
   kind: EventKind;
@@ -146,6 +173,58 @@ export async function deleteEvent(db: DbHandle, eventId: number): Promise<boolea
   if (!removed) return false;
   await syncNextEvent(db, removed.applicationId);
   return true;
+}
+
+export async function setLegacyNextEvent(
+  db: DbHandle,
+  applicationId: number,
+  input: { at?: string | null; title?: string | null }
+): Promise<Application | null> {
+  const current = await db.select().from(applications).where(eq(applications.id, applicationId)).get();
+  if (!current) return null;
+
+  const existing = current.nextEventAt
+    ? await db
+        .select()
+        .from(applicationEvents)
+        .where(
+          and(
+            eq(applicationEvents.applicationId, applicationId),
+            eq(applicationEvents.kind, "other"),
+            eq(applicationEvents.completed, false),
+            eq(applicationEvents.at, current.nextEventAt)
+          )
+        )
+        .orderBy(asc(applicationEvents.id))
+        .limit(1)
+        .get()
+    : null;
+
+  const nextAt = input.at !== undefined ? input.at : current.nextEventAt;
+  const nextTitle =
+    input.title !== undefined
+      ? input.title
+      : existing?.title ?? current.nextEventTitle ?? "Next step";
+
+  if (nextAt === null) {
+    if (existing) await deleteEvent(db, existing.id);
+    return syncNextEvent(db, applicationId);
+  }
+  if (!nextAt) return syncNextEvent(db, applicationId);
+
+  const title = nextTitle?.trim() || "Next step";
+  if (existing) {
+    await updateEvent(db, existing.id, { at: nextAt, title });
+  } else {
+    await createEvent(db, {
+      applicationId,
+      kind: "other",
+      title,
+      at: nextAt,
+      source: "user",
+    });
+  }
+  return (await db.select().from(applications).where(eq(applications.id, applicationId)).get()) ?? null;
 }
 
 export async function syncNextEvent(

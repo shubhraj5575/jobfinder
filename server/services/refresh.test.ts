@@ -154,6 +154,36 @@ describe("refresh — eligibility pre-screen at upsert", () => {
   });
 });
 
+describe("refresh — deadline extraction at upsert", () => {
+  it("writes regex deadlines and none markers through the batched upsert", async () => {
+    const c = fakeConnector("fake", [
+      job({
+        sourceId: "1",
+        url: "https://remotive.com/a",
+        postedAt: "2026-07-01T00:00:00.000Z",
+        description: "Apply by July 20, 2026.",
+      }),
+      job({
+        sourceId: "2",
+        title: "Designer",
+        url: "https://remotive.com/b",
+        postedAt: "2026-07-01T00:00:00.000Z",
+        description: "Rolling applications with no deadline listed.",
+      }),
+    ]);
+
+    await refresh(bundle, { connectors: [c] });
+
+    const rows = await bundle.db.select().from(jobs).all();
+    const withDeadline = rows.find((r) => r.sourceId === "1")!;
+    const withoutDeadline = rows.find((r) => r.sourceId === "2")!;
+    expect(withDeadline.deadline).toBe("2026-07-20");
+    expect(withDeadline.deadlineSource).toBe("regex");
+    expect(withoutDeadline.deadline).toBeNull();
+    expect(withoutDeadline.deadlineSource).toBe("none");
+  });
+});
+
 describe("refresh — batched upsert", () => {
   it("within a single refresh, two fetched jobs with the same dedupKey: last one wins, one row", async () => {
     const c = fakeConnector("fake", [
