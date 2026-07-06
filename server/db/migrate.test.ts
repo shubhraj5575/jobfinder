@@ -467,3 +467,27 @@ describe("migrate: P2.1 application_events + status_history + deadline/offer col
     expect(app2History[0].to_status).toBe("Saved");
   });
 });
+
+describe("migrate: P3 email ingestion tables", () => {
+  it("creates emails and email_sync_state on a pre-P3 database", async () => {
+    const client = await oldDbPreP2();
+    expect(await tableExists(client, "emails")).toBe(false);
+    expect(await tableExists(client, "email_sync_state")).toBe(false);
+
+    await migrate(client);
+
+    expect(await tableExists(client, "emails")).toBe(true);
+    expect(await tableExists(client, "email_sync_state")).toBe(true);
+    expect(await indexExists(client, "emails", "emails_message_id_idx")).toBe(true);
+    expect(await indexExists(client, "emails", "emails_matched_application_id_idx")).toBe(true);
+    expect(await indexExists(client, "emails", "emails_needs_review_idx")).toBe(true);
+  });
+
+  it("email table migration is idempotent and tolerates a bare jobs-only DB", async () => {
+    const bare = await oldDb();
+    await expect(migrate(bare)).resolves.toBeUndefined();
+    await expect(migrate(bare)).resolves.toBeUndefined();
+    expect(await tableExists(bare, "emails")).toBe(true);
+    expect(await tableExists(bare, "email_sync_state")).toBe(true);
+  });
+});

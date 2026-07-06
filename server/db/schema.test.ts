@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createDb } from "./index.ts";
-import { applicationEvents, applications, jobs, statusHistory } from "./schema.ts";
+import { applicationEvents, applications, emails, jobs, statusHistory } from "./schema.ts";
 
 async function columns(client: any, table: string): Promise<string[]> {
   return (await client.execute(`PRAGMA table_info(${table})`)).rows.map(
@@ -246,5 +246,66 @@ describe("P2.1: application_events + status_history + deadline/offer columns", (
       .get();
     expect(row.fromStatus).toBeNull();
     expect(row.toStatus).toBe("Saved");
+  });
+});
+
+describe("P3: emails + email_sync_state", () => {
+  it("creates email ingestion tables and indexes", async () => {
+    const { client } = await createDb(":memory:");
+    const emailCols = await columns(client, "emails");
+    for (const c of [
+      "id", "message_id", "uid", "mailbox", "from_address", "subject", "body_text",
+      "received_at", "classification", "confidence", "matched_application_id",
+      "needs_review", "created_at",
+    ]) {
+      expect(emailCols).toContain(c);
+    }
+    const syncCols = await columns(client, "email_sync_state");
+    for (const c of ["mailbox", "uid_validity", "last_uid", "last_polled_at"]) {
+      expect(syncCols).toContain(c);
+    }
+    const emailIdx = await indexes(client, "emails");
+    expect(emailIdx.some((i) => i.name === "emails_message_id_idx" && i.unique === 1)).toBe(true);
+    expect(emailIdx.some((i) => i.name === "emails_matched_application_id_idx")).toBe(true);
+    expect(emailIdx.some((i) => i.name === "emails_needs_review_idx")).toBe(true);
+  });
+
+  it("dedupes by message_id and round-trips needs_review boolean", async () => {
+    const { db } = await createDb(":memory:");
+    const row = await db
+      .insert(emails)
+      .values({
+        messageId: "<m1@example.com>",
+        uid: 1,
+        mailbox: "INBOX",
+        fromAddress: "jobs@example.com",
+        subject: "Update",
+        bodyText: "Thanks",
+        receivedAt: "2026-07-01T00:00:00.000Z",
+        classification: "other",
+        confidence: 0.4,
+        needsReview: true,
+        createdAt: "2026-07-01T00:00:00.000Z",
+      })
+      .returning()
+      .get();
+    expect(row.needsReview).toBe(true);
+    await expect(
+      db
+        .insert(emails)
+        .values({
+          messageId: "<m1@example.com>",
+          uid: 2,
+          mailbox: "INBOX",
+          fromAddress: "jobs@example.com",
+          subject: "Duplicate",
+          bodyText: "Again",
+          receivedAt: "2026-07-01T00:00:00.000Z",
+          classification: "other",
+          confidence: 0.4,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        })
+        .run()
+    ).rejects.toThrow();
   });
 });

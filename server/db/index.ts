@@ -87,6 +87,32 @@ CREATE TABLE IF NOT EXISTS status_history (
 );
 CREATE INDEX IF NOT EXISTS status_history_application_id_idx ON status_history (application_id);
 
+CREATE TABLE IF NOT EXISTS emails (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id TEXT NOT NULL,
+  uid INTEGER NOT NULL,
+  mailbox TEXT NOT NULL,
+  from_address TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  classification TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  matched_application_id INTEGER REFERENCES applications (id) ON DELETE SET NULL,
+  needs_review INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS emails_message_id_idx ON emails (message_id);
+CREATE INDEX IF NOT EXISTS emails_matched_application_id_idx ON emails (matched_application_id);
+CREATE INDEX IF NOT EXISTS emails_needs_review_idx ON emails (needs_review);
+
+CREATE TABLE IF NOT EXISTS email_sync_state (
+  mailbox TEXT PRIMARY KEY,
+  uid_validity INTEGER,
+  last_uid INTEGER,
+  last_polled_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS saved_searches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -261,6 +287,40 @@ export async function migrate(client: Client): Promise<void> {
   await client.execute(
     "CREATE INDEX IF NOT EXISTS status_history_application_id_idx ON status_history (application_id)"
   );
+
+  // Email ingestion tables (2026-07/P3). Created unconditionally and safe on
+  // bare jobs-only fixtures for the same reason as application_events.
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS emails (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id TEXT NOT NULL,
+      uid INTEGER NOT NULL,
+      mailbox TEXT NOT NULL,
+      from_address TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body_text TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      classification TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      matched_application_id INTEGER REFERENCES applications (id) ON DELETE SET NULL,
+      needs_review INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )
+  `);
+  await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS emails_message_id_idx ON emails (message_id)");
+  await client.execute(
+    "CREATE INDEX IF NOT EXISTS emails_matched_application_id_idx ON emails (matched_application_id)"
+  );
+  await client.execute("CREATE INDEX IF NOT EXISTS emails_needs_review_idx ON emails (needs_review)");
+
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS email_sync_state (
+      mailbox TEXT PRIMARY KEY,
+      uid_validity INTEGER,
+      last_uid INTEGER,
+      last_polled_at TEXT NOT NULL
+    )
+  `);
 
   // Backfills (2026-07/P2.1): only meaningful once an `applications` table
   // with rows to backfill exists — guarded like the column ALTERs above.

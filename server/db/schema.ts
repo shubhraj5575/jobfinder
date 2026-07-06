@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, uniqueIndex, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, uniqueIndex, index, real } from "drizzle-orm/sqlite-core";
 
 /**
  * Unified job listing. One row per (source, dedup_key); re-fetches upsert on
@@ -196,6 +196,41 @@ export const statusHistory = sqliteTable(
   })
 );
 
+/** P3: parsed mailbox messages that may update application status. */
+export const emails = sqliteTable(
+  "emails",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    messageId: text("message_id").notNull(),
+    uid: integer("uid").notNull(),
+    mailbox: text("mailbox").notNull(),
+    fromAddress: text("from_address").notNull(),
+    subject: text("subject").notNull(),
+    bodyText: text("body_text").notNull(),
+    receivedAt: text("received_at").notNull(),
+    classification: text("classification").notNull(),
+    confidence: real("confidence").notNull(),
+    matchedApplicationId: integer("matched_application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    needsReview: integer("needs_review", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    messageIdx: uniqueIndex("emails_message_id_idx").on(t.messageId),
+    matchedApplicationIdx: index("emails_matched_application_id_idx").on(t.matchedApplicationId),
+    needsReviewIdx: index("emails_needs_review_idx").on(t.needsReview),
+  })
+);
+
+/** P3: incremental IMAP state per mailbox. */
+export const emailSyncState = sqliteTable("email_sync_state", {
+  mailbox: text("mailbox").primaryKey(),
+  uidValidity: integer("uid_validity"),
+  lastUid: integer("last_uid"),
+  lastPolledAt: text("last_polled_at").notNull(),
+});
+
 /** One scored dimension of a job↔profile match (0..100 + a short note). */
 export interface MatchDimension {
   score: number;
@@ -261,3 +296,5 @@ export type ApplicationEvent = typeof applicationEvents.$inferSelect;
 export type NewApplicationEvent = typeof applicationEvents.$inferInsert;
 export type StatusHistoryRow = typeof statusHistory.$inferSelect;
 export type NewStatusHistoryRow = typeof statusHistory.$inferInsert;
+export type EmailRow = typeof emails.$inferSelect;
+export type EmailSyncState = typeof emailSyncState.$inferSelect;
