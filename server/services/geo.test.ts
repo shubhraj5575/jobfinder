@@ -15,9 +15,11 @@ const ACCEPT: string[] = [
   "Hyderabad, Telangana",
   "Delhi NCR",
   "(India) Remote",
+  "INDIA", // uppercase — pins the lower() path in both JS and SQL
 ];
 
-/** Lookalikes the matcher MUST reject — "india" without a word boundary. */
+/** Lookalikes the matcher MUST reject — "india" without a word boundary,
+ *  plus "ncr"-substring traps that pinned the removal of the "ncr" pattern. */
 const REJECT: (string | null)[] = [
   "Indianapolis, IN",
   "Indiana, USA",
@@ -25,6 +27,8 @@ const REJECT: (string | null)[] = [
   "",
   "London, UK",
   "Remote - US only",
+  "Concrete, WA", // contains "ncr" — why "ncr" is not a city pattern
+  "Bancroft, IA", // contains "ncr" — why "ncr" is not a city pattern
 ];
 
 describe("isIndiaLocation (JS matcher)", () => {

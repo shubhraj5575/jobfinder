@@ -27,7 +27,9 @@ const DEFAULT_SEARCHES: { name: string; query: Record<string, unknown> }[] = [
 const LEGACY_PRESET_GENERATIONS: ReadonlySet<string>[] = [
   // gen-1 (pre role-narrowing)
   new Set(["🎯 Product Manager · Remote", "🤖 AI PM · Remote", "📊 Business Analyst · Remote"]),
-  // gen-2 (remote-only trio, pre India seeds)
+  // gen-2 (remote-only trio, pre India seeds). Accepted narrow reversion: a
+  // user who deletes exactly the 3 India presets leaves this trio by name and
+  // gets the India seeds back on next boot.
   new Set([
     "📊 Business Analyst · Remote",
     "📈 Data Analyst · Remote",

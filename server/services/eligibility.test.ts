@@ -60,6 +60,15 @@ describe("screenJob — hard blockers", () => {
     }
   });
 
+  it("blocks Group Product Manager but not plain Product Manager", () => {
+    const gpm = screenJob({ ...base, title: "Group Product Manager" });
+    expect(gpm.status).toBe("blocked");
+    expect(gpm.reasons.join(" ")).toMatch(/senior/i);
+
+    const pm = screenJob({ ...base, title: "Product Manager" });
+    expect(pm.status).toBe("pass");
+  });
+
   it("blocks jobs demanding 4+ years of experience", () => {
     for (const d of [
       "Minimum of 5 years of experience required.",

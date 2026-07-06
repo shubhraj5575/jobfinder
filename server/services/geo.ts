@@ -22,6 +22,9 @@ export const INDIA_LOCATION_PATTERNS: string[] = [
   "gurgaon",
   "noida",
   "new delhi",
+  // Known bounded false positive: Delhi, NY / Delhi, CA. Word-anchoring would
+  // NOT fix it (the comma is already a boundary) — kept deliberately since
+  // Delhi is a top Indian market.
   "delhi",
   "mumbai",
   "pune",
@@ -35,7 +38,9 @@ export const INDIA_LOCATION_PATTERNS: string[] = [
   "thiruvananthapuram",
   "chandigarh",
   "lucknow",
-  "ncr",
+  // No "ncr": it substring-matches "Concrete, WA" / "Bancroft, IA" / "NCR
+  // Corporation". The NCR region is already covered by noida/gurugram/gurgaon/
+  // new delhi/delhi, so dropping it costs ~zero recall.
 ];
 
 /** Anchored word "india": non-letter (or string edge) on both sides. */
