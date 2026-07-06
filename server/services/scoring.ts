@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { DbHandle } from "../db/index.ts";
 import { jobs, resumeProfile, jobMatches, type JobMatch, type MatchDimensions } from "../db/schema.ts";
 import { getProvider, type LlmProvider } from "./llm/index.ts";
+import { ARCHETYPES } from "./profile.ts";
 
 export const SCORE_BATCH_MAX = Number(process.env.SCORE_BATCH_MAX) > 0
   ? Number(process.env.SCORE_BATCH_MAX)
@@ -11,8 +12,6 @@ export const SCORE_BATCH_MAX = Number(process.env.SCORE_BATCH_MAX) > 0
 const MAX_TOKENS = Number(process.env.SCORE_MAX_TOKENS) > 0
   ? Number(process.env.SCORE_MAX_TOKENS)
   : 1024;
-
-const ARCHETYPES = ["ai_pm", "pm_apm", "ai_engineer", "business_data_analyst"] as const;
 
 function sha(s: string): string {
   return createHash("sha256").update(s).digest("hex");

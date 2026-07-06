@@ -166,6 +166,51 @@ describe("scoreTopN + getMatchesFor", () => {
   });
 });
 
+describe("scoring — expanded archetypes", () => {
+  it("buildPrompt lists the strategy_consulting and bizops_operations archetypes", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    let seenPrompt = "";
+    const provider = new MockProvider((prompt) => {
+      seenPrompt = prompt;
+      return scoreResponse(80);
+    });
+    await scoreJob(bundle.db, id, { provider });
+    expect(seenPrompt).toContain("strategy_consulting");
+    expect(seenPrompt).toContain("bizops_operations");
+  });
+
+  it("parseScore accepts archetype: bizops_operations", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    const provider = new MockProvider(
+      JSON.stringify({
+        score: 77,
+        archetype: "bizops_operations",
+        rationale: "Ops fit",
+        dimensions: {},
+      })
+    );
+    const res = await scoreJob(bundle.db, id, { provider });
+    expect(res!.archetype).toBe("bizops_operations");
+  });
+
+  it("parseScore accepts archetype: strategy_consulting", async () => {
+    const id = await seedJob(bundle.db);
+    await seedProfile(bundle.db);
+    const provider = new MockProvider(
+      JSON.stringify({
+        score: 77,
+        archetype: "strategy_consulting",
+        rationale: "Consulting fit",
+        dimensions: {},
+      })
+    );
+    const res = await scoreJob(bundle.db, id, { provider });
+    expect(res!.archetype).toBe("strategy_consulting");
+  });
+});
+
 describe("eligibility verdict from the LLM", () => {
   it("parses and persists eligibility.eligible + flags", async () => {
     const id = await seedJob(bundle.db);

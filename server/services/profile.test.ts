@@ -45,6 +45,16 @@ describe("profile service", () => {
     await expect(saveProfile(bundle.db, { ...VALID, targetArchetypes: ["not_a_real_one"] })).rejects.toThrow();
   });
 
+  it("accepts the strategy_consulting and bizops_operations archetypes", async () => {
+    const saved = await saveProfile(bundle.db, {
+      ...VALID,
+      targetArchetypes: ["strategy_consulting", "bizops_operations"],
+    });
+    expect(saved.profile.targetArchetypes).toEqual(["strategy_consulting", "bizops_operations"]);
+    const got = await getProfile(bundle.db);
+    expect(got?.profile.targetArchetypes).toEqual(["strategy_consulting", "bizops_operations"]);
+  });
+
   it("applies defaults for omitted optional fields", () => {
     const parsed = ProfileSchema.parse({ summary: "minimal" });
     expect(parsed.targetRoles).toEqual([]);

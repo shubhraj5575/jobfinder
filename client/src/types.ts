@@ -120,8 +120,8 @@ export const EMPTY_FILTERS: Filters = {
   hasSalary: false,
 };
 
-/** Search defaults: remote-first (the whole app is remote-job focused). */
-export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS, remote: "true" };
+/** Search defaults: no remote filter (India onsite jobs are in scope too — geo matching handles fit). */
+export const DEFAULT_FILTERS: Filters = { ...EMPTY_FILTERS, remote: "any" };
 
 export type PipelineStage =
   | "idle"
@@ -163,7 +163,14 @@ export interface Meta {
   llm: { configured: boolean; provider: string | null };
 }
 
-export const ARCHETYPES = ["ai_pm", "pm_apm", "ai_engineer", "business_data_analyst"] as const;
+export const ARCHETYPES = [
+  "ai_pm",
+  "pm_apm",
+  "ai_engineer",
+  "business_data_analyst",
+  "strategy_consulting",
+  "bizops_operations",
+] as const;
 export type Archetype = (typeof ARCHETYPES)[number];
 
 export const ARCHETYPE_LABELS: Record<Archetype, string> = {
@@ -171,6 +178,8 @@ export const ARCHETYPE_LABELS: Record<Archetype, string> = {
   pm_apm: "Product / Associate PM",
   ai_engineer: "AI Product Engineer",
   business_data_analyst: "Business / Data Analyst",
+  strategy_consulting: "Strategy / Consulting",
+  bizops_operations: "BizOps / Operations",
 };
 
 export interface ProfilePreferences {
