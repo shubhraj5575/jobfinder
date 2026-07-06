@@ -119,6 +119,11 @@ export const api = {
   getProfile: () => http<ProfileRow | null>("/api/profile"),
   saveProfile: (profile: Profile) =>
     http<ProfileRow>("/api/profile", { method: "PUT", body: JSON.stringify({ profile }) }),
+  syncResume: (dryRun: boolean) =>
+    http<{ parsed: Profile; merged: Profile; current: Profile | null; saved?: ProfileRow }>(
+      "/api/profile/sync-resume",
+      { method: "POST", body: JSON.stringify({ dryRun }) }
+    ),
 
   // --- Phase 3: tailoring + answer bank ---
   tailor: (id: number) =>

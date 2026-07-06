@@ -8,6 +8,12 @@ interface Props {
   onSaved?: () => void;
 }
 
+interface SyncPreview {
+  parsed: Profile;
+  merged: Profile;
+  current: Profile | null;
+}
+
 const EMPTY: Profile = {
   summary: "",
   targetRoles: [],
@@ -44,8 +50,10 @@ export default function ProfileEditor({ showToast, onSaved }: Props) {
   const [expJson, setExpJson] = useState("[]");
   const [eduJson, setEduJson] = useState("[]");
   const [busy, setBusy] = useState(false);
+  const [syncPreview, setSyncPreview] = useState<SyncPreview | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
 
-  useEffect(() => {
+  const loadProfile = () =>
     api
       .getProfile()
       .then((row) => {
@@ -60,6 +68,9 @@ export default function ProfileEditor({ showToast, onSaved }: Props) {
         setEduJson(JSON.stringify(row.profile.education ?? [], null, 2));
       })
       .catch(() => {});
+
+  useEffect(() => {
+    loadProfile();
   }, []);
 
   const toggleArchetype = (a: Archetype) =>
@@ -102,6 +113,33 @@ export default function ProfileEditor({ showToast, onSaved }: Props) {
     }
   };
 
+  const startResumeSync = async () => {
+    setSyncBusy(true);
+    try {
+      const preview = await api.syncResume(true);
+      setSyncPreview(preview);
+    } catch (e) {
+      showToast(`Couldn't read resume: ${(e as Error).message}`);
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const confirmResumeSync = async () => {
+    setSyncBusy(true);
+    try {
+      await api.syncResume(false);
+      setSyncPreview(null);
+      await loadProfile();
+      showToast("Profile updated from resume — cached match scores will re-score as needed.");
+      onSaved?.();
+    } catch (e) {
+      showToast(`Couldn't sync resume: ${(e as Error).message}`);
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto w-full max-w-2xl overflow-y-auto p-6">
       <div className="flex items-center justify-between">
@@ -115,6 +153,106 @@ export default function ProfileEditor({ showToast, onSaved }: Props) {
       <p className="mt-1 text-sm text-slate-500">
         Drives AI match-scoring and tailoring. {filePath ? `Linked file: ${filePath}.` : ""}
       </p>
+
+      <div className="mt-3 flex items-center justify-between rounded-xl border border-dashed border-blue-200 bg-blue-50/50 p-3">
+        <p className="text-xs text-slate-600">
+          Have a resume PDF at the repo root (or set <code className="font-mono">RESUME_PDF_PATH</code>)?
+          Sync it into this profile with one click.
+        </p>
+        <button
+          onClick={startResumeSync}
+          disabled={syncBusy}
+          className="ml-3 shrink-0 rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-60"
+        >
+          {syncBusy ? "Reading…" : "Sync from resume PDF"}
+        </button>
+      </div>
+
+      {syncPreview && (
+        <div className="mt-3 space-y-3 rounded-xl border border-blue-200 bg-white p-4">
+          <h3 className="text-sm font-semibold text-slate-900">Preview: resume sync</h3>
+
+          <div>
+            <div className="text-xs font-medium text-slate-500">Summary</div>
+            <p className="text-sm text-slate-800">{syncPreview.parsed.summary || "(none extracted)"}</p>
+          </div>
+
+          <div>
+            <div className="text-xs font-medium text-slate-500">
+              Skills ({syncPreview.parsed.skills.length})
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {syncPreview.parsed.skills.map((s, i) => (
+                <span
+                  key={`${s}-${i}`}
+                  className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700"
+                >
+                  {s}
+                </span>
+              ))}
+              {!syncPreview.parsed.skills.length && (
+                <span className="text-xs text-slate-400">(none extracted)</span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <div className="text-xs font-medium text-slate-500">
+                Target roles{" "}
+                {syncPreview.current?.targetRoles?.length ? (
+                  <span className="text-slate-400">(kept from current profile)</span>
+                ) : (
+                  <span className="text-slate-400">(adopted from resume)</span>
+                )}
+              </div>
+              <p className="text-sm text-slate-800">
+                {syncPreview.merged.targetRoles.join(", ") || "(none)"}
+              </p>
+            </div>
+            <div>
+              <div className="text-xs font-medium text-slate-500">
+                Target archetypes{" "}
+                {syncPreview.current?.targetArchetypes?.length ? (
+                  <span className="text-slate-400">(kept from current profile)</span>
+                ) : (
+                  <span className="text-slate-400">(adopted from resume)</span>
+                )}
+              </div>
+              <p className="text-sm text-slate-800">
+                {syncPreview.merged.targetArchetypes.map((a) => ARCHETYPE_LABELS[a]).join(", ") || "(none)"}
+              </p>
+            </div>
+          </div>
+
+          <div className="text-xs font-medium text-slate-500">
+            Experiences: {syncPreview.parsed.experiences.length} · Education:{" "}
+            {syncPreview.parsed.education.length}
+          </div>
+
+          <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-500">
+            Preferences (geo, remote, salary, work auth, notice period) are never taken from the
+            resume — your current settings will be kept as-is.
+          </p>
+
+          <div className="flex gap-2">
+            <button
+              onClick={confirmResumeSync}
+              disabled={syncBusy}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60"
+            >
+              {syncBusy ? "Saving…" : "Confirm"}
+            </button>
+            <button
+              onClick={() => setSyncPreview(null)}
+              disabled={syncBusy}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 space-y-4 rounded-xl border border-slate-200 bg-white p-4">
         <Field label="Summary">

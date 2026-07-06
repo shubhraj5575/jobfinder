@@ -7,3 +7,7 @@ dist-client/
 .DS_Store
 data/
 .venv/
+
+# Personal resume PDFs at the repo root must never be committed (fixture
+# PDFs under server/** are unaffected — this pattern is root-anchored).
+/*.pdf
