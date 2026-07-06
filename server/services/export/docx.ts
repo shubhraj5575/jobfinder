@@ -54,14 +54,22 @@ function blockToParagraphs(block: Block): Paragraph[] {
   });
 }
 
-/** Render the block model to a single-column, ATS-safe DOCX buffer. */
-export async function renderDocxBuffer(title: string, blocks: Block[]): Promise<Buffer> {
-  const children: Paragraph[] = [
-    new Paragraph({ children: [new TextRun({ text: title, bold: true, size: 32 })] }),
-  ];
+/**
+ * Build the docx Document for a block model. The title goes to the DOCX core
+ * properties (docProps/core.xml) only — the resume markdown already opens
+ * with its own `# Name` H1, so a body title would double-header the document.
+ * Exported separately from renderDocxBuffer so tests can inspect the
+ * compiled XML parts.
+ */
+export function buildDocxDocument(title: string, blocks: Block[]): Document {
+  const children: Paragraph[] = [];
   for (const block of blocks) {
     children.push(...blockToParagraphs(block));
   }
-  const doc = new Document({ sections: [{ children }] });
-  return Packer.toBuffer(doc);
+  return new Document({ title, sections: [{ children }] });
+}
+
+/** Render the block model to a single-column, ATS-safe DOCX buffer. */
+export async function renderDocxBuffer(title: string, blocks: Block[]): Promise<Buffer> {
+  return Packer.toBuffer(buildDocxDocument(title, blocks));
 }

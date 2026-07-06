@@ -67,6 +67,15 @@ function flattenInline(
         }
         break;
       }
+      case "paragraph": {
+        // LOOSE list items (blank lines between items) wrap their content in
+        // paragraph tokens — recurse so bold/italic parse instead of leaking
+        // literal ** from the un-parsed fallback. Consecutive paragraphs in
+        // one item are joined with a single space.
+        if (runs.length) pushLeaf(" ");
+        runs.push(...flattenInline((tok as Tokens.Paragraph).tokens, bold, italic));
+        break;
+      }
       case "strong":
         runs.push(...flattenInline((tok as Tokens.Strong).tokens, true, italic));
         break;
@@ -87,6 +96,10 @@ function flattenInline(
       case "br":
         pushLeaf(" ");
         break;
+      case "space":
+        // Blank-line separator between paragraphs of a loose list item; the
+        // paragraph case above already joins with a space — drop the raw \n\n.
+        break;
       case "escape":
         pushLeaf((tok as Tokens.Escape).text);
         break;
@@ -103,6 +116,28 @@ function flattenInline(
 function inlineFromRaw(text: string): InlineRun[] {
   const trimmed = text.trim();
   return trimmed ? [{ text: trimmed }] : [];
+}
+
+/**
+ * Flatten a marked list token into item rows. Nested lists inside an item
+ * (a `list` token among the item's tokens) are flattened to SIBLING items of
+ * the parent — single-column ATS-safe output has no sub-bullet notion, and
+ * degrading them via the raw fallback would leak literal "- " markers.
+ */
+function listItemsFrom(list: Tokens.List): InlineRun[][] {
+  const items: InlineRun[][] = [];
+  for (const item of list.items) {
+    const own: Token[] = [];
+    const nested: Tokens.List[] = [];
+    for (const t of item.tokens ?? []) {
+      if (t.type === "list") nested.push(t as Tokens.List);
+      else own.push(t);
+    }
+    const runs = flattenInline(own, false, false);
+    if (runs.length) items.push(runs);
+    for (const n of nested) items.push(...listItemsFrom(n));
+  }
+  return items;
 }
 
 /** Parse a markdown string into the intermediate Block model. Pure function. */
@@ -133,7 +168,7 @@ export function parseMarkdownBlocks(md: string): Block[] {
         blocks.push({
           type: "list",
           ordered: l.ordered,
-          items: l.items.map((item) => flattenInline(item.tokens, false, false)),
+          items: listItemsFrom(l),
         });
         break;
       }

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, isAbsolute, resolve } from "node:path";
 import { createDb, type DbBundle } from "../../db/index.ts";
 import { jobs, tailoredDocs } from "../../db/schema.ts";
 import { exportTailoredDoc, ExportNotFoundError, ExportValidationError } from "./index.ts";
@@ -152,5 +152,32 @@ describe("exportTailoredDoc", () => {
     expect(result.filePath).toBe(join(customDir, `${docId}-resume-docx.docx`));
     expect(existsSync(result.filePath)).toBe(true);
     rmSync(customDir, { recursive: true, force: true });
+  });
+
+  // The P4 auto-apply worker consumes filePath from a different cwd — it must
+  // always be absolute, even when EXPORT_DIR is a relative path.
+  it("returns an ABSOLUTE filePath even when EXPORT_DIR is relative", async () => {
+    const jobId = await seedJob(bundle.db);
+    const docId = await seedTailoredDoc(bundle.db, jobId);
+    const relDir = `jobfinder-relative-export-test-${process.pid}`;
+    process.env.EXPORT_DIR = relDir;
+
+    try {
+      const result = await exportTailoredDoc(bundle, docId, "resume-pdf");
+      expect(isAbsolute(result.filePath)).toBe(true);
+      expect(result.filePath).toBe(resolve(relDir, `${docId}-resume-pdf.pdf`));
+      expect(existsSync(result.filePath)).toBe(true);
+    } finally {
+      rmSync(resolve(relDir), { recursive: true, force: true });
+    }
+  });
+
+  it("returns an absolute filePath for the tmp-dir override too", async () => {
+    const jobId = await seedJob(bundle.db);
+    const docId = await seedTailoredDoc(bundle.db, jobId);
+
+    const result = await exportTailoredDoc(bundle, docId, "cover-letter-pdf");
+
+    expect(isAbsolute(result.filePath)).toBe(true);
   });
 });

@@ -22,11 +22,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 1.4,
   },
-  title: {
-    fontSize: 18,
-    fontFamily: "Helvetica-Bold",
-    marginBottom: 12,
-  },
   heading1: {
     fontSize: 15,
     fontFamily: "Helvetica-Bold",
@@ -120,15 +115,19 @@ function renderBlock(block: Block, key: string) {
   );
 }
 
-/** Render the block model to a single-column, ATS-safe PDF buffer. */
+/**
+ * Render the block model to a single-column, ATS-safe PDF buffer. The title
+ * goes to PDF METADATA only (the /Info dict) — the resume markdown already
+ * opens with its own `# Name` H1, so rendering the title in the body would
+ * double-header the document.
+ */
 export async function renderPdfBuffer(title: string, blocks: Block[]): Promise<Buffer> {
   const doc = React.createElement(
     Document,
-    null,
+    { title },
     React.createElement(
       Page,
       { size: "LETTER", style: styles.page },
-      React.createElement(Text, { style: styles.title }, title),
       ...blocks.map((b, i) => renderBlock(b, `b${i}`))
     )
   );

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { DbBundle } from "../../db/index.ts";
 import { jobs, tailoredDocs } from "../../db/schema.ts";
 import { normalizeText } from "../../connectors/normalize.ts";
@@ -59,8 +59,10 @@ function slugify(s: string): string {
   return normalized ? normalized.replace(/\s+/g, "-") : "company";
 }
 
+/** Cache directory, always ABSOLUTE (resolved against cwd) — the returned
+ *  filePath is consumed by the P4 auto-apply worker, possibly from another cwd. */
 function exportDir(): string {
-  return process.env.EXPORT_DIR || join("data", "exports");
+  return resolve(process.env.EXPORT_DIR || join("data", "exports"));
 }
 
 /**
@@ -122,8 +124,12 @@ export async function exportTailoredDoc(
   const buffer =
     ext === "docx" ? await renderDocxBuffer(docTitle, blocks) : await renderPdfBuffer(docTitle, blocks);
 
+  // Atomic cache write: temp file + rename (same dir, same filesystem) so a
+  // crash mid-write can never leave a torn file that cache hits serve forever.
   mkdirSync(dir, { recursive: true });
-  writeFileSync(filePath, buffer);
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmpPath, buffer);
+  renameSync(tmpPath, filePath);
 
   return { buffer, filePath, filename, contentType };
 }

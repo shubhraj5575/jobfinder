@@ -136,4 +136,73 @@ describe("parseMarkdownBlocks", () => {
     const blocks = parseMarkdownBlocks("Para one\n\n\n\nPara two");
     expect(blocks.length).toBe(2);
   });
+
+  // Loose lists (blank lines between items) wrap each item's content in a
+  // paragraph token — common LLM output. Bold/italic must survive and no
+  // literal ** asterisks may leak.
+  it("parses a LOOSE list: bold survives and no literal ** leaks", () => {
+    const blocks = parseMarkdownBlocks("- item **one**\n\n- item *two*\n");
+    expect(blocks).toEqual([
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          [{ text: "item " }, { text: "one", bold: true }],
+          [{ text: "item " }, { text: "two", italic: true }],
+        ],
+      },
+    ]);
+  });
+
+  it("parses a loose ORDERED list with formatting intact", () => {
+    const blocks = parseMarkdownBlocks("1. did **X**\n\n2. did Y\n");
+    expect(blocks).toEqual([
+      {
+        type: "list",
+        ordered: true,
+        items: [
+          [{ text: "did " }, { text: "X", bold: true }],
+          [{ text: "did Y" }],
+        ],
+      },
+    ]);
+  });
+
+  it("joins multiple paragraphs inside one loose list item with a space", () => {
+    const blocks = parseMarkdownBlocks("- first para\n\n  second para\n\n- other item\n");
+    const list = blocks[0] as Extract<Block, { type: "list" }>;
+    expect(list.items.length).toBe(2);
+    const joined = list.items[0].map((r) => r.text).join("");
+    expect(joined).toBe("first para second para");
+  });
+
+  // Nested lists flatten to SIBLING items of the parent list (ATS-safe: no
+  // literal dash markers leaking from raw markdown).
+  it("flattens a nested list to sibling items with formatting intact", () => {
+    const blocks = parseMarkdownBlocks(
+      "- parent item\n  - child one\n  - child **two**\n- second parent\n"
+    );
+    expect(blocks).toEqual([
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          [{ text: "parent item" }],
+          [{ text: "child one" }],
+          [{ text: "child " }, { text: "two", bold: true }],
+          [{ text: "second parent" }],
+        ],
+      },
+    ]);
+  });
+
+  it("nested list items never leak literal dash markers", () => {
+    const blocks = parseMarkdownBlocks("- parent\n  - child\n");
+    const list = blocks[0] as Extract<Block, { type: "list" }>;
+    for (const item of list.items) {
+      for (const run of item) {
+        expect(run.text).not.toContain("- ");
+      }
+    }
+  });
 });
