@@ -161,6 +161,32 @@ export interface EmailStatus {
   counts: { total: number; review: number };
 }
 
+export type ApplyAttemptStatus =
+  | "queued"
+  | "filling"
+  | "needs_review"
+  | "approved"
+  | "submitting"
+  | "submitted"
+  | "failed"
+  | "needs_human"
+  | "cancelled";
+
+export interface ApplyAttempt {
+  id: number;
+  applicationId: number;
+  atsType: "greenhouse" | "lever" | "ashby";
+  applyUrl: string;
+  status: ApplyAttemptStatus;
+  formSnapshot: Record<string, unknown> | null;
+  answersUsed: Record<string, unknown> | null;
+  screenshotPath: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  submittedAt: string | null;
+}
+
 export interface Filters {
   q: string;
   sources: string[];

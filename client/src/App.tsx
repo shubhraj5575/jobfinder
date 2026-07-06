@@ -51,6 +51,7 @@ export default function App() {
   const [pipeline, setPipeline] = useState<PipelineStatus | null>(null);
   const [matchesReload, setMatchesReload] = useState(0);
   const [searchReload, setSearchReload] = useState(0);
+  const [applyReviewCount, setApplyReviewCount] = useState(0);
 
   const pipelineRunning = pipeline?.running ?? false;
 
@@ -69,14 +70,22 @@ export default function App() {
     []
   );
   const loadStats = useCallback(() => api.stats().then(setStats).catch(() => {}), []);
+  const loadApplyReviewCount = useCallback(async () => {
+    const [review, human] = await Promise.all([
+      api.applyAttempts({ status: "needs_review" }),
+      api.applyAttempts({ status: "needs_human" }),
+    ]);
+    setApplyReviewCount(review.length + human.length);
+  }, []);
 
   // Initial load (pipeline status too — resume the banner if a run is active).
   useEffect(() => {
     loadMeta();
     loadApplications();
     loadSaved();
+    loadApplyReviewCount();
     api.pipelineStatus().then(setPipeline).catch(() => {});
-  }, [loadMeta, loadApplications, loadSaved]);
+  }, [loadMeta, loadApplications, loadSaved, loadApplyReviewCount]);
 
   // Debounced search whenever filters change (searchReload = post-pipeline refetch).
   useEffect(() => {
@@ -120,13 +129,14 @@ export default function App() {
           setSearchReload((k) => k + 1);
           loadMeta();
           loadApplications();
+          loadApplyReviewCount();
         }
       } catch {
         /* transient poll failure — keep trying */
       }
     }, 2000);
     return () => clearInterval(t);
-  }, [pipelineRunning, loadMeta, loadApplications]);
+  }, [pipelineRunning, loadMeta, loadApplications, loadApplyReviewCount]);
 
   const handleRunPipeline = async (opts: { refresh?: boolean } = {}) => {
     try {
@@ -139,8 +149,11 @@ export default function App() {
 
   useEffect(() => {
     if (view === "stats") loadStats();
-    if (view === "board") loadApplications();
-  }, [view, loadStats, loadApplications]);
+    if (view === "board") {
+      loadApplications();
+      loadApplyReviewCount();
+    }
+  }, [view, loadStats, loadApplications, loadApplyReviewCount]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -286,6 +299,7 @@ export default function App() {
               onMove={handleStatusChange}
               onSelect={setSelected}
               onDelete={handleDelete}
+              applyReviewCount={applyReviewCount}
             />
           )}
           {view === "stats" && <StatsPanel stats={stats} />}
@@ -308,7 +322,10 @@ export default function App() {
         onTrack={handleTrack}
         onStatusChange={handleDrawerStatus}
         onUpdateApplication={handleDrawerPatch}
-        onApplicationChanged={loadApplications}
+        onApplicationChanged={() => {
+          loadApplications();
+          loadApplyReviewCount();
+        }}
       />
 
       {toast && (

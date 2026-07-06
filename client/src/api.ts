@@ -1,6 +1,8 @@
 import type {
   ApplicationPatch,
   ApplicationEvent,
+  ApplyAttempt,
+  ApplyAttemptStatus,
   ApplicationStatus,
   ApplicationWithJob,
   Application,
@@ -119,6 +121,22 @@ export const api = {
     }),
   dismissEmail: (id: number) =>
     http<EmailRow>(`/api/emails/${id}/dismiss`, { method: "POST" }),
+  createApplyAttempt: (applicationId: number, applyUrl?: string) =>
+    http<ApplyAttempt>(`/api/applications/${applicationId}/apply-attempts`, {
+      method: "POST",
+      body: JSON.stringify(applyUrl ? { applyUrl } : {}),
+    }),
+  applyAttempts: (params: { status?: ApplyAttemptStatus; applicationId?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (params.status) p.set("status", params.status);
+    if (params.applicationId) p.set("applicationId", String(params.applicationId));
+    return http<ApplyAttempt[]>(`/api/apply-attempts?${p.toString()}`);
+  },
+  applyAttemptScreenshotUrl: (id: number) => `/api/apply-attempts/${id}/screenshot`,
+  approveApplyAttempt: (id: number) =>
+    http<ApplyAttempt>(`/api/apply-attempts/${id}/approve`, { method: "POST" }),
+  cancelApplyAttempt: (id: number) =>
+    http<ApplyAttempt>(`/api/apply-attempts/${id}/cancel`, { method: "POST" }),
   /** Direct download URLs for a tailored doc's exports (PDF/DOCX resume, PDF cover letter). */
   resumePdfUrl: (docId: number) => `/api/tailored/${docId}/resume.pdf`,
   resumeDocxUrl: (docId: number) => `/api/tailored/${docId}/resume.docx`,

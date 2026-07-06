@@ -16,6 +16,7 @@ import { pipelineRouter } from "./routes/pipeline.ts";
 import { exportsRouter } from "./routes/exports.ts";
 import { eventsRouter } from "./routes/events.ts";
 import { emailRouter } from "./routes/email.ts";
+import { applyAttemptsRouter } from "./routes/applyAttempts.ts";
 import { ensureDefaultSavedSearches } from "./services/defaults.ts";
 
 const isProd = process.env.NODE_ENV === "production";
@@ -50,6 +51,7 @@ app.use("/api", pipelineRouter);
 app.use("/api", exportsRouter);
 app.use("/api", eventsRouter);
 app.use("/api", emailRouter);
+app.use("/api", applyAttemptsRouter);
 
 // Serve the built SPA in production. In dev, Vite serves it and proxies /api.
 if (isProd) {

@@ -33,6 +33,7 @@ interface Props {
   onMove: (appId: number, status: ApplicationStatus) => void;
   onSelect: (job: Job) => void;
   onDelete: (appId: number) => void;
+  applyReviewCount?: number;
 }
 
 const COLUMN_ACCENT: Record<ApplicationStatus, string> = {
@@ -61,7 +62,7 @@ function deadlineChip(deadline: string | null | undefined): { label: string; urg
   return { label: `deadline ${days}d`, urgent };
 }
 
-export default function Board({ applications, onMove, onSelect, onDelete }: Props) {
+export default function Board({ applications, onMove, onSelect, onDelete, applyReviewCount = 0 }: Props) {
   const [dragId, setDragId] = useState<number | null>(null);
   const [overCol, setOverCol] = useState<ApplicationStatus | null>(null);
 
@@ -73,6 +74,11 @@ export default function Board({ applications, onMove, onSelect, onDelete }: Prop
         <span className="text-xs text-slate-500">
           Saved = your apply queue — the pipeline drops eligible high-scorers here with docs ready
         </span>
+        {applyReviewCount > 0 && (
+          <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+            {applyReviewCount} apply review
+          </span>
+        )}
         <span className="ml-auto">
           <CalendarFeedButton />
         </span>
