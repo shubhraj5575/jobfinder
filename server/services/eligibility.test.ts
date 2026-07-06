@@ -69,6 +69,12 @@ describe("screenJob — hard blockers", () => {
     expect(pm.status).toBe("pass");
   });
 
+  it("phrase-scopes 'group': Group PM blocked, '… Group' org suffixes pass", () => {
+    expect(screenJob({ ...base, title: "Group PM" }).status).toBe("blocked");
+    expect(screenJob({ ...base, title: "Data Analyst, Payments Group" }).status).toBe("pass");
+    expect(screenJob({ ...base, title: "Data Analyst - Adani Group" }).status).toBe("pass");
+  });
+
   it("blocks jobs demanding 4+ years of experience", () => {
     for (const d of [
       "Minimum of 5 years of experience required.",

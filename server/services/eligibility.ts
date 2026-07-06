@@ -46,10 +46,10 @@ const BLOCKERS: [string, RegExp][] = [
 ];
 
 /** Senior-level title words a fresher can't apply for ("lead gen" excluded).
- *  "group" catches Group Product Manager now that "product manager" is in the
- *  pipeline's ROLE_SYNONYMS. */
+ *  "group" is phrase-scoped to Group (Product) Manager/PM — a bare \bgroup\b
+ *  would block "Data Analyst, Payments Group" / "… - Adani Group". */
 const SENIOR_TITLE =
-  /\b(senior|sr\.?|staff|principal|director|head|vp|vice\s+president|chief|group)\b|\blead\b(?!\s*(gen\b|generation))/i;
+  /\b(senior|sr\.?|staff|principal|director|head|vp|vice\s+president|chief)\b|\blead\b(?!\s*(gen\b|generation))|\bgroup\s+(product\s+)?(manager|pm)\b/i;
 
 /** Explicit minimum-experience phrasings; the number is capture group 1. */
 const MIN_YEARS_PATTERNS: RegExp[] = [
