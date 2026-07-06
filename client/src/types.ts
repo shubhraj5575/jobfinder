@@ -98,6 +98,8 @@ export interface ApplicationPatch {
   notes?: string | null;
   nextEventAt?: string | null;
   nextEventTitle?: string | null;
+  offerSalary?: string | null;
+  offerJoiningDate?: string | null;
 }
 
 export interface ApplicationWithJob extends Application {

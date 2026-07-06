@@ -14,7 +14,7 @@ import { timeAgo, formatSalary, SOURCE_LABELS } from "../lib/format";
 import { cleanHtml } from "../lib/sanitize";
 import { MatchPanel } from "./drawer/MatchPanel";
 import { TailorPanel } from "./drawer/TailorPanel";
-import { NextStepPanel } from "./drawer/NextStepPanel";
+import { EventsPanel } from "./drawer/EventsPanel";
 import { AnswerQuickCopy } from "./drawer/AnswerQuickCopy";
 
 interface Props {
@@ -26,7 +26,8 @@ interface Props {
   onTrack: (job: Job) => void;
   onStatusChange: (status: ApplicationStatus) => void;
   /** Persist notes / next-step fields on the tracked application. */
-  onUpdateApplication: (patch: ApplicationPatch) => void;
+  onUpdateApplication: (patch: ApplicationPatch) => Promise<void> | void;
+  onApplicationChanged: () => void;
 }
 
 export default function JobDrawer({
@@ -37,6 +38,7 @@ export default function JobDrawer({
   onTrack,
   onStatusChange,
   onUpdateApplication,
+  onApplicationChanged,
 }: Props) {
   const [match, setMatch] = useState<JobMatch | null>(null);
   const [scoring, setScoring] = useState(false);
@@ -166,7 +168,12 @@ export default function JobDrawer({
           )}
           {application && (
             <div className="mb-5">
-              <NextStepPanel application={application} job={job} onUpdate={onUpdateApplication} />
+              <EventsPanel
+                application={application}
+                job={job}
+                onUpdate={onUpdateApplication}
+                onChanged={onApplicationChanged}
+              />
             </div>
           )}
 

@@ -38,6 +38,17 @@ function toIsoOrNull(v: unknown): string | null | undefined {
   return undefined;
 }
 
+function toDateOrNull(v: unknown): string | null | undefined {
+  if (v === null) return null;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (!trimmed) return null;
+    const d = new Date(trimmed);
+    if (!Number.isNaN(d.getTime())) return trimmed.slice(0, 10);
+  }
+  return undefined;
+}
+
 function daysSince(iso: string | null | undefined, now = new Date()): number {
   if (!iso) return 0;
   const ms = new Date(iso).getTime();
@@ -149,6 +160,17 @@ applicationsRouter.patch("/applications/:id", async (req, res) => {
   }
   if (req.body?.notes !== undefined) {
     patch.notes = typeof req.body.notes === "string" ? req.body.notes : null;
+  }
+  if (req.body?.offerSalary !== undefined) {
+    patch.offerSalary =
+      typeof req.body.offerSalary === "string" && req.body.offerSalary.trim()
+        ? req.body.offerSalary.trim()
+        : null;
+  }
+  if (req.body?.offerJoiningDate !== undefined) {
+    const date = toDateOrNull(req.body.offerJoiningDate);
+    if (date === undefined) return res.status(400).json({ error: "Invalid offerJoiningDate" });
+    patch.offerJoiningDate = date;
   }
   let nextEventAt: string | null | undefined;
   if (req.body?.nextEventAt !== undefined) {

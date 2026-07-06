@@ -298,6 +298,7 @@ export default function App() {
         onTrack={handleTrack}
         onStatusChange={handleDrawerStatus}
         onUpdateApplication={handleDrawerPatch}
+        onApplicationChanged={loadApplications}
       />
 
       {toast && (
