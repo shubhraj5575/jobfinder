@@ -14,6 +14,7 @@ import { answerBankRouter } from "./routes/answerBank.ts";
 import { tailoringRouter } from "./routes/tailoring.ts";
 import { pipelineRouter } from "./routes/pipeline.ts";
 import { exportsRouter } from "./routes/exports.ts";
+import { eventsRouter } from "./routes/events.ts";
 import { ensureDefaultSavedSearches } from "./services/defaults.ts";
 
 const isProd = process.env.NODE_ENV === "production";
@@ -46,6 +47,7 @@ app.use("/api", answerBankRouter);
 app.use("/api", tailoringRouter);
 app.use("/api", pipelineRouter);
 app.use("/api", exportsRouter);
+app.use("/api", eventsRouter);
 
 // Serve the built SPA in production. In dev, Vite serves it and proxies /api.
 if (isProd) {
