@@ -231,6 +231,44 @@ export const emailSyncState = sqliteTable("email_sync_state", {
   lastPolledAt: text("last_polled_at").notNull(),
 });
 
+export const APPLY_ATTEMPT_STATUSES = [
+  "queued",
+  "filling",
+  "needs_review",
+  "approved",
+  "submitting",
+  "submitted",
+  "failed",
+  "needs_human",
+  "cancelled",
+] as const;
+export type ApplyAttemptStatus = (typeof APPLY_ATTEMPT_STATUSES)[number];
+
+/** P4: review-first auto-apply attempt state. */
+export const applyAttempts = sqliteTable(
+  "apply_attempts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    applicationId: integer("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    atsType: text("ats_type").notNull(),
+    applyUrl: text("apply_url").notNull(),
+    status: text("status").$type<ApplyAttemptStatus>().notNull(),
+    formSnapshot: text("form_snapshot", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    answersUsed: text("answers_used", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    screenshotPath: text("screenshot_path"),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    submittedAt: text("submitted_at"),
+  },
+  (t) => ({
+    applicationIdx: index("apply_attempts_application_id_idx").on(t.applicationId),
+    statusIdx: index("apply_attempts_status_idx").on(t.status),
+  })
+);
+
 /** One scored dimension of a job↔profile match (0..100 + a short note). */
 export interface MatchDimension {
   score: number;
@@ -298,3 +336,4 @@ export type StatusHistoryRow = typeof statusHistory.$inferSelect;
 export type NewStatusHistoryRow = typeof statusHistory.$inferInsert;
 export type EmailRow = typeof emails.$inferSelect;
 export type EmailSyncState = typeof emailSyncState.$inferSelect;
+export type ApplyAttempt = typeof applyAttempts.$inferSelect;

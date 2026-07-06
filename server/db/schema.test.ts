@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createDb } from "./index.ts";
-import { applicationEvents, applications, emails, jobs, statusHistory } from "./schema.ts";
+import { applicationEvents, applications, applyAttempts, emails, jobs, statusHistory } from "./schema.ts";
 
 async function columns(client: any, table: string): Promise<string[]> {
   return (await client.execute(`PRAGMA table_info(${table})`)).rows.map(
@@ -307,5 +307,59 @@ describe("P3: emails + email_sync_state", () => {
         })
         .run()
     ).rejects.toThrow();
+  });
+});
+
+describe("P4: apply_attempts", () => {
+  it("creates apply_attempts with status/application indexes", async () => {
+    const { client } = await createDb(":memory:");
+    const cols = await columns(client, "apply_attempts");
+    for (const c of [
+      "id", "application_id", "ats_type", "apply_url", "status", "form_snapshot",
+      "answers_used", "screenshot_path", "error", "created_at", "updated_at", "submitted_at",
+    ]) {
+      expect(cols).toContain(c);
+    }
+    const idx = await indexes(client, "apply_attempts");
+    expect(idx.some((i) => i.name === "apply_attempts_application_id_idx")).toBe(true);
+    expect(idx.some((i) => i.name === "apply_attempts_status_idx")).toBe(true);
+  });
+
+  it("round-trips JSON snapshots through drizzle", async () => {
+    const { db } = await createDb(":memory:");
+    const job = await db
+      .insert(jobs)
+      .values({
+        source: "x",
+        sourceId: "apply",
+        title: "T",
+        company: "C",
+        url: "https://x/apply",
+        fetchedAt: "t",
+        dedupKey: "apply",
+      })
+      .returning()
+      .get();
+    const app = await db
+      .insert(applications)
+      .values({ jobId: job.id, createdAt: "t", updatedAt: "t" })
+      .returning()
+      .get();
+    const attempt = await db
+      .insert(applyAttempts)
+      .values({
+        applicationId: app.id,
+        atsType: "greenhouse",
+        applyUrl: "https://boards.greenhouse.io/acme/jobs/1",
+        status: "queued",
+        formSnapshot: { fields: [{ selector: "#name" }] },
+        answersUsed: { values: 1 },
+        createdAt: "t",
+        updatedAt: "t",
+      })
+      .returning()
+      .get();
+    expect(attempt.formSnapshot).toEqual({ fields: [{ selector: "#name" }] });
+    expect(attempt.answersUsed).toEqual({ values: 1 });
   });
 });

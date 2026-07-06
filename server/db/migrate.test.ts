@@ -491,3 +491,23 @@ describe("migrate: P3 email ingestion tables", () => {
     expect(await tableExists(bare, "email_sync_state")).toBe(true);
   });
 });
+
+describe("migrate: P4 apply_attempts", () => {
+  it("creates apply_attempts and indexes on a pre-P4 database", async () => {
+    const client = await oldDbPreP2();
+    expect(await tableExists(client, "apply_attempts")).toBe(false);
+
+    await migrate(client);
+
+    expect(await tableExists(client, "apply_attempts")).toBe(true);
+    expect(await indexExists(client, "apply_attempts", "apply_attempts_application_id_idx")).toBe(true);
+    expect(await indexExists(client, "apply_attempts", "apply_attempts_status_idx")).toBe(true);
+  });
+
+  it("apply_attempts migration is idempotent on a bare jobs-only DB", async () => {
+    const bare = await oldDb();
+    await expect(migrate(bare)).resolves.toBeUndefined();
+    await expect(migrate(bare)).resolves.toBeUndefined();
+    expect(await tableExists(bare, "apply_attempts")).toBe(true);
+  });
+});

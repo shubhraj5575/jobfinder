@@ -113,6 +113,23 @@ CREATE TABLE IF NOT EXISTS email_sync_state (
   last_polled_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS apply_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+  ats_type TEXT NOT NULL,
+  apply_url TEXT NOT NULL,
+  status TEXT NOT NULL,
+  form_snapshot TEXT,
+  answers_used TEXT,
+  screenshot_path TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  submitted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS apply_attempts_application_id_idx ON apply_attempts (application_id);
+CREATE INDEX IF NOT EXISTS apply_attempts_status_idx ON apply_attempts (status);
+
 CREATE TABLE IF NOT EXISTS saved_searches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -321,6 +338,28 @@ export async function migrate(client: Client): Promise<void> {
       last_polled_at TEXT NOT NULL
     )
   `);
+
+  // Apply worker attempts (2026-07/P4).
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS apply_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+      ats_type TEXT NOT NULL,
+      apply_url TEXT NOT NULL,
+      status TEXT NOT NULL,
+      form_snapshot TEXT,
+      answers_used TEXT,
+      screenshot_path TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      submitted_at TEXT
+    )
+  `);
+  await client.execute(
+    "CREATE INDEX IF NOT EXISTS apply_attempts_application_id_idx ON apply_attempts (application_id)"
+  );
+  await client.execute("CREATE INDEX IF NOT EXISTS apply_attempts_status_idx ON apply_attempts (status)");
 
   // Backfills (2026-07/P2.1): only meaningful once an `applications` table
   // with rows to backfill exists — guarded like the column ALTERs above.
