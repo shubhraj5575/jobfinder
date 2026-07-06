@@ -73,6 +73,10 @@ export const api = {
   icsUrl: (id: number) => `/api/applications/${id}/calendar.ics`,
   /** Subscribable all-events feed — paste into Google/Apple "add calendar from URL". */
   calendarFeedUrl: () => `${window.location.origin}/api/calendar.ics`,
+  /** Direct download URLs for a tailored doc's exports (PDF/DOCX resume, PDF cover letter). */
+  resumePdfUrl: (docId: number) => `/api/tailored/${docId}/resume.pdf`,
+  resumeDocxUrl: (docId: number) => `/api/tailored/${docId}/resume.docx`,
+  coverLetterPdfUrl: (docId: number) => `/api/tailored/${docId}/cover-letter.pdf`,
 
   // --- One-click pipeline: fetch my roles → screen → score → queue → tailor ---
   runPipeline: (opts: { refresh?: boolean; limit?: number; auto?: boolean } = {}) =>
