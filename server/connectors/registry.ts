@@ -10,6 +10,7 @@ import { himalayas } from "./himalayas.ts";
 import { weworkremotely } from "./weworkremotely.ts";
 import { hackernews } from "./hackernews.ts";
 import { watchlist } from "./watchlist.ts";
+import { jooble } from "./jooble.ts";
 
 /**
  * Source registry. Add a connector here and it's picked up by refresh, search
@@ -29,6 +30,7 @@ export const connectors: Connector[] = [
   himalayas,
   weworkremotely,
   hackernews,
+  jooble,
   watchlist,
 ];
 
