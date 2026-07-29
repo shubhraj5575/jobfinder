@@ -12,7 +12,7 @@ and queue safe ATS-hosted apply attempts for review.
 - Tracks applications on a Kanban board with deadlines, events, history, ghosting, offers, and calendar feeds.
 - Parses Gmail IMAP messages into confirmations, interviews, offers, and rejections.
 - Prepares Greenhouse/Lever/Ashby apply attempts in review mode by default; it does not submit unless approved.
-- Runs background cron jobs locally when `CRON_ENABLED=1`.
+- Runs fetch/scoring, email ingest, and apply drains on demand — you trigger each step from the UI; nothing runs on a background schedule.
 
 ## Requirements
 
@@ -49,16 +49,15 @@ npm start         # production Express server
 - Resume/export: `RESUME_PDF_PATH`, `RESUME_PARSE_MAX_TOKENS`, `EXPORT_DIR`
 - Sources: `ADZUNA_*`, `JOOBLE_API_KEY`, `JOBSPY_*`, `PIPELINE_SCRAPE`
 - Pipeline: `AUTO_APPLY_MIN_SCORE`, `AUTO_TAILOR_MAX`
-- Email: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `EMAIL_POLL_MINUTES`, `EMAIL_BACKFILL_DAYS`, `EMAIL_AUTO_MOVE`, `EMAIL_CONFIDENCE_MIN`, `GHOSTED_AFTER_DAYS`
-- Apply worker: `APPLY_AUTO_SUBMIT=0`, `APPLY_HEADLESS=1`, `APPLY_MAX_PER_RUN`, `APPLY_SCREENSHOT_DIR`
-- Scheduler: `CRON_ENABLED`, `PIPELINE_CRON`
+- Email: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `EMAIL_BACKFILL_DAYS`, `EMAIL_AUTO_MOVE`, `EMAIL_CONFIDENCE_MIN`, `GHOSTED_AFTER_DAYS`
+- Apply worker: `APPLY_HEADLESS=1`, `APPLY_MAX_PER_RUN`, `APPLY_SCREENSHOT_DIR`
 
 ### Gmail Setup
 
 1. Enable 2-Step Verification on the Gmail account.
 2. Create an App Password for mail access.
 3. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `.env`.
-4. Use the Inbox tab or scheduler to poll. Ambiguous/low-confidence emails land in review.
+4. Use the Inbox tab to poll on demand. Ambiguous/low-confidence emails land in review.
 
 ### Apply Worker Setup
 
@@ -66,14 +65,15 @@ npm start         # production Express server
 npx playwright install chromium
 ```
 
-Default is review mode: `APPLY_AUTO_SUBMIT=0`. The worker can fill and screenshot
-supported ATS forms, but approval is required before submission.
+The worker runs in review mode: it can fill and screenshot supported ATS forms
+when you drain the queue from the Apply tab, but approval is required before
+submission.
 
 ## Deploy
 
 `render.yaml` defines a Render web service. Set Turso and optional AI keys in the
-Render dashboard. Render has `CRON_ENABLED=0` so the hosted viewer does not run
-background fetch/email/apply jobs.
+Render dashboard. The hosted app runs no background jobs — fetch, email ingest,
+and apply drains happen only when triggered from the UI.
 
 ## Architecture
 
