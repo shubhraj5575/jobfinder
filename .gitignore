@@ -11,3 +11,8 @@ data/
 # Personal resume PDFs at the repo root must never be committed (fixture
 # PDFs under server/** are unaffected — this pattern is root-anchored).
 /*.pdf
+
+# Claude Code / agent tooling (kept out of this repo)
+.claude/
+CLAUDE.md
+AGENTS.md
