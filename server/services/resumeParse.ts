@@ -198,6 +198,7 @@ export interface SyncResumeResult {
  */
 function mergeProfiles(parsed: Profile, current: Profile | null): Profile {
   const merged: Profile = {
+    resumeText: current?.resumeText,
     summary: parsed.summary,
     targetRoles: current?.targetRoles?.length ? current.targetRoles : parsed.targetRoles,
     targetArchetypes: current?.targetArchetypes?.length

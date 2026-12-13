@@ -46,6 +46,8 @@ function buildPrompt(
   profile: unknown,
   emphasisKeywords?: string[]
 ): string {
+  const candidate = profile && typeof profile === "object" ? profile as Record<string, unknown> : {};
+  const { resumeText, ...structuredProfile } = candidate;
   const lines = [
     "You are an expert resume writer. Tailor the CANDIDATE to the JOB.",
     "Mirror the job's real ATS keywords; never invent experience the candidate lacks.",
@@ -65,7 +67,10 @@ function buildPrompt(
   lines.push(
     "",
     "CANDIDATE PROFILE (JSON):",
-    truncate(JSON.stringify(profile), 6000),
+    truncate(JSON.stringify(structuredProfile), 6000),
+    "",
+    "SOURCE RESUME (candidate-provided facts):",
+    typeof resumeText === "string" ? truncate(resumeText, 12000) : "Not provided.",
     "",
     "JOB:",
     `Title: ${job.title}`,

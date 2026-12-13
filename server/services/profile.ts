@@ -37,6 +37,7 @@ const Preferences = z.object({
 /** The resume profile that drives match-scoring + tailoring. Lenient on input. */
 export const ProfileSchema = z.object({
   summary: z.string().default(""),
+  resumeText: z.string().max(30000).optional(),
   targetRoles: z.array(z.string()).default([]),
   targetArchetypes: z.array(z.enum(ARCHETYPES)).default([]),
   skills: z.array(z.string()).default([]),
