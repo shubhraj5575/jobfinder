@@ -18,6 +18,7 @@ import { eventsRouter } from "./routes/events.ts";
 import { emailRouter } from "./routes/email.ts";
 import { applyAttemptsRouter } from "./routes/applyAttempts.ts";
 import { ensureDefaultSavedSearches } from "./services/defaults.ts";
+import { installAuth } from "./auth.ts";
 
 const isProd = process.env.NODE_ENV === "production";
 // In prod, Express is the only server and owns the public PORT. In dev, Vite is
@@ -32,6 +33,7 @@ const clientDir = join(__dirname, "..", "dist-client");
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+installAuth(app);
 
 // Ensure the DB + schema exist before serving (libSQL/Turso init is async).
 const bundle = await initDb();
