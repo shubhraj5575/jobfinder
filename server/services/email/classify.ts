@@ -22,6 +22,7 @@ export interface ClassifyEmailInput {
 
 const REJECTION = [
   /\bnot selected\b/i,
+  /\bmoving forward with candidates whose experience is closer\b/i,
   /\bnot be moving forward\b/i,
   /\bdecided to move forward with other candidates\b/i,
   /\bunable to proceed\b/i,

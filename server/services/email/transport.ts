@@ -98,49 +98,46 @@ export class ImapEmailTransport implements EmailTransport {
   async listNewMessages(state: EmailPollState = {}): Promise<EmailPollResult> {
     const mailbox = state.mailbox ?? "INBOX";
     const client = this.client();
-    await client.connect();
-    const messages: EmailMessage[] = [];
-    let uidValidity: number | null = null;
-    let lastUid: number | null = state.sinceUid ?? null;
-    const lock = await client.getMailboxLock(mailbox);
-    try {
-      uidValidity = uidValidityOf(client);
-      const fullResync = state.uidValidity != null && uidValidity !== state.uidValidity;
-      const sinceUid = fullResync ? 0 : state.sinceUid ?? 0;
-      const range = sinceUid > 0 ? `${sinceUid + 1}:*` : "1:*";
-      for await (const msg of client.fetch(range, { uid: true, source: true }, { uid: true })) {
-        if (!msg.source || msg.uid == null) continue;
-        messages.push(await parseMessage(mailbox, Number(msg.uid), msg.source as Buffer));
-        lastUid = Math.max(lastUid ?? 0, Number(msg.uid));
-      }
-    } finally {
-      lock.release();
-      await client.logout();
-    }
-    return { mailbox, uidValidity, lastUid, messages };
+    const days = Number(process.env.EMAIL_BACKFILL_DAYS ?? 30);
+    return this.poll(mailbox, Number.isFinite(days) ? days : 30, state);
   }
 
   async fetchWindow(days: number, mailbox = "INBOX"): Promise<EmailPollResult> {
+    return this.poll(mailbox, days);
+  }
+
+  private async poll(mailbox: string, days: number, state: EmailPollState = {}): Promise<EmailPollResult> {
     const client = this.client();
     await client.connect();
-    const messages: EmailMessage[] = [];
-    let uidValidity: number | null = null;
-    let lastUid: number | null = null;
-    const lock = await client.getMailboxLock(mailbox);
     try {
-      uidValidity = uidValidityOf(client);
-      const since = new Date(Date.now() - Math.max(1, days) * 24 * 60 * 60_000);
-      const uids = await client.search({ since }, { uid: true });
-      if (!uids) return { mailbox, uidValidity, lastUid, messages };
-      for await (const msg of client.fetch(uids, { uid: true, source: true }, { uid: true })) {
-        if (!msg.source || msg.uid == null) continue;
-        messages.push(await parseMessage(mailbox, Number(msg.uid), msg.source as Buffer));
-        lastUid = Math.max(lastUid ?? 0, Number(msg.uid));
+      const lock = await client.getMailboxLock(mailbox);
+      try {
+        const uidValidity = uidValidityOf(client);
+        const sameMailbox = state.uidValidity != null && state.uidValidity === uidValidity;
+        const sinceUid = sameMailbox ? state.sinceUid ?? 0 : 0;
+        if (state.uidValidity != null && !sameMailbox) {
+          return { mailbox, uidValidity, lastUid: null, messages: [] };
+        }
+        const since = new Date(Date.now() - Math.max(1, days) * 86_400_000);
+        const found = await client.search(sinceUid ? { uid: `${sinceUid + 1}:*` } : { since }, { uid: true });
+        // IMAP's n:* may include the current highest UID when n is out of range.
+        const uids = (found || []).filter((uid) => uid > sinceUid);
+        const messages: EmailMessage[] = [];
+        let lastUid = sinceUid || null;
+        if (uids.length) {
+          for await (const msg of client.fetch(uids, { uid: true, source: true }, { uid: true })) {
+            if (!msg.source || msg.uid == null) continue;
+            messages.push(await parseMessage(mailbox, msg.uid, msg.source as Buffer));
+            lastUid = Math.max(lastUid ?? 0, msg.uid);
+          }
+        }
+        return { mailbox, uidValidity, lastUid, messages };
+      } finally {
+        lock.release();
       }
     } finally {
-      lock.release();
       await client.logout();
     }
-    return { mailbox, uidValidity, lastUid, messages };
   }
+
 }

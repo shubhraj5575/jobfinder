@@ -154,6 +154,14 @@ applicationsRouter.patch("/applications/:id", async (req, res) => {
   const now = new Date().toISOString();
   const patch: Partial<typeof applications.$inferInsert> = {};
 
+  if (req.body?.rejectionFeedback !== undefined) {
+    const feedback = req.body.rejectionFeedback;
+    if (feedback !== null && (typeof feedback !== "string" || feedback.length > 4000)) {
+      return res.status(400).json({ error: "Rejection feedback must be 4,000 characters or fewer" });
+    }
+    patch.rejectionFeedback = feedback?.trim() || null;
+  }
+
   if (req.body?.status !== undefined) {
     if (!isStatus(req.body.status)) return res.status(400).json({ error: "Invalid status" });
     await recordStatusChange(db, id, req.body.status, { source: "user", at: now });

@@ -80,6 +80,7 @@ export interface Application {
   jobId: number;
   status: ApplicationStatus;
   notes: string | null;
+  rejectionFeedback: string | null;
   appliedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -96,6 +97,7 @@ export interface Application {
 export interface ApplicationPatch {
   status?: ApplicationStatus;
   notes?: string | null;
+  rejectionFeedback?: string | null;
   nextEventAt?: string | null;
   nextEventTitle?: string | null;
   offerSalary?: string | null;
@@ -157,6 +159,8 @@ export interface EmailRow {
 
 export interface EmailStatus {
   configured: boolean;
+  dailyScheduled: boolean;
+  autoMove: boolean;
   sync: { mailbox: string; uidValidity: number | null; lastUid: number | null; lastPolledAt: string }[];
   counts: { total: number; review: number };
 }

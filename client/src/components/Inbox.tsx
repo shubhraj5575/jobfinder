@@ -16,7 +16,7 @@ export default function Inbox({ showToast }: { showToast: (msg: string) => void 
   const [emails, setEmails] = useState<EmailRow[]>([]);
   const [applications, setApplications] = useState<ApplicationWithJob[]>([]);
   const [selected, setSelected] = useState<Record<number, number>>({});
-  const [filter, setFilter] = useState<"review" | "all">("review");
+  const [filter, setFilter] = useState<"review" | "all" | "rejection">("review");
   const [polling, setPolling] = useState(false);
 
   const load = async () => {
@@ -77,22 +77,30 @@ export default function Inbox({ showToast }: { showToast: (msg: string) => void 
         )}
         <select
           value={filter}
-          onChange={(e) => setFilter(e.target.value as "review" | "all")}
+          onChange={(e) => setFilter(e.target.value as typeof filter)}
           className="ml-auto rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
         >
           <option value="review">Review</option>
           <option value="all">All</option>
+          <option value="rejection">Rejections</option>
         </select>
         <button
           onClick={poll}
           disabled={polling || !status?.configured}
           className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
         >
-          {polling ? "Polling..." : "Poll Gmail"}
+          {polling ? "Syncing…" : "Sync Gmail now"}
         </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-4">
+        {status && (
+          <p className="mb-4 text-sm text-slate-600">
+            {status.configured
+              ? `${status.dailyScheduled ? "Daily sync at 8:00 a.m. IST." : "Manual sync is available."} ${status.autoMove ? "Confident matches move to the appropriate board column." : "Updates wait for review."}`
+              : "Gmail setup required. Add GMAIL_USER and GMAIL_APP_PASSWORD in the server environment."}
+          </p>
+        )}
         <div className="space-y-2">
           {emails.map((email) => {
             const matched = email.matchedApplicationId
@@ -120,7 +128,10 @@ export default function Inbox({ showToast }: { showToast: (msg: string) => void 
                       {email.subject || "(no subject)"}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-400">{email.fromAddress}</p>
-                    <p className="mt-2 line-clamp-2 text-xs text-slate-500">{email.bodyText}</p>
+                    <details className="mt-2 text-xs text-slate-600">
+                      <summary className="cursor-pointer">Read email</summary>
+                      <p className="mt-2 whitespace-pre-wrap break-words">{email.bodyText}</p>
+                    </details>
                   </div>
                   <div className="flex w-64 shrink-0 flex-col gap-2">
                     <select

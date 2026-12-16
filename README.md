@@ -12,7 +12,7 @@ and queue safe ATS-hosted apply attempts for review.
 - Tracks applications on a Kanban board with deadlines, events, history, ghosting, offers, and calendar feeds.
 - Parses Gmail IMAP messages into confirmations, interviews, offers, and rejections.
 - Prepares Greenhouse/Lever/Ashby apply attempts in review mode by default; it does not submit unless approved.
-- Runs fetch/scoring, email ingest, and apply drains on demand — you trigger each step from the UI; nothing runs on a background schedule.
+- Runs fetch/scoring and apply drains on demand. Gmail can also sync on a daily schedule.
 
 ## Requirements
 
@@ -57,7 +57,10 @@ npm start         # production Express server
 1. Enable 2-Step Verification on the Gmail account.
 2. Create an App Password for mail access.
 3. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `.env`.
-4. Use the Inbox tab to poll on demand. Ambiguous/low-confidence emails land in review.
+4. Use Settings → Sync Gmail now to check mail immediately. Confident job updates move the matching card. Updates without a confident match appear in the Inbox review queue. Set `EMAIL_AUTO_MOVE=0` to review all status changes.
+5. In Tracking, open a card to save employer rejection feedback and personal notes. The Dashboard lists feedback for rejected cards.
+
+Gmail ingestion uses local classification and IMAP read operations. It keeps job-related updates in Job Finder and does not change Gmail labels or read status.
 
 ### Apply Worker Setup
 
@@ -72,8 +75,13 @@ submission.
 ## Deploy
 
 `render.yaml` defines a Render web service. Set Turso and optional AI keys in the
-Render dashboard. The hosted app runs no background jobs — fetch, email ingest,
-and apply drains happen only when triggered from the UI.
+Render dashboard. The Vercel frontend proxies API requests to Render.
+
+For daily Gmail sync, set `GMAIL_USER` and `GMAIL_APP_PASSWORD` as private
+Render environment variables. Set the same randomly generated `CRON_SECRET`
+in Render and Vercel Production. The Vercel cron in `vercel.json` calls the
+protected Render sync route daily during the 8 a.m. IST hour. Redeploy both
+services after configuring their environment.
 
 ## Architecture
 

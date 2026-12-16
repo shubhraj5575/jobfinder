@@ -188,6 +188,23 @@ describe("ingestEmail", () => {
     expect(state?.lastUid).toBe(12);
   });
 
+  it("syncs a rejection and skips unrelated mail in Gmail job-only mode", async () => {
+    const app = await seedApplication("Acme", "Applied");
+    const transport = new FakeTransport(poll([
+      message({
+        subject: "Update on your application",
+        bodyText: "Thanks for your interest in the Business Analyst role at Acme. We're moving forward with candidates whose experience is closer to what this role needs.",
+      }),
+      message({ uid: 2, subject: "Payment update", bodyText: "Your payment was unsuccessful." }),
+    ]));
+
+    const result = await ingestEmail(bundle, transport, { provider: null, jobMailOnly: true, autoMove: true });
+
+    expect(result).toMatchObject({ fetched: 2, inserted: 1, moved: 1, lastUid: 2 });
+    const updated = await bundle.db.select().from(applications).where(eq(applications.id, app.id)).get();
+    expect(updated?.status).toBe("Rejected");
+  });
+
   it("keeps low-confidence messages in the review queue without moving", async () => {
     const app = await seedApplication("Acme", "Saved");
     const transport = new FakeTransport(

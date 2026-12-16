@@ -5,10 +5,10 @@ import { applications, emails, emailSyncState } from "../db/schema.ts";
 import { recordStatusChange } from "../services/applicationEvents.ts";
 import {
   canMoveEmailStatus,
-  ingestEmail,
   targetStatusForEmail,
 } from "../services/email/ingest.ts";
-import { gmailConfigured, ImapEmailTransport } from "../services/email/transport.ts";
+import { gmailConfigured } from "../services/email/transport.ts";
+import { syncGmail } from "../services/email/sync.ts";
 
 export const emailRouter = Router();
 
@@ -25,6 +25,8 @@ emailRouter.get("/email/status", async (_req, res) => {
   ).rows[0] as { total?: number; review?: number };
   res.json({
     configured: gmailConfigured(),
+    dailyScheduled: gmailConfigured() && Boolean(process.env.CRON_SECRET),
+    autoMove: process.env.EMAIL_AUTO_MOVE !== "0",
     sync,
     counts: {
       total: Number(counts?.total ?? 0),
@@ -37,7 +39,7 @@ emailRouter.post("/email/poll", async (_req, res) => {
   if (!gmailConfigured()) {
     return res.status(503).json({ error: "Gmail credentials are not configured" });
   }
-  const result = await ingestEmail(getDb(), new ImapEmailTransport());
+  const result = await syncGmail(getDb());
   res.json(result);
 });
 
@@ -50,7 +52,7 @@ emailRouter.get("/emails", async (req, res) => {
       : await db
           .select()
           .from(emails)
-          .where(eq(emails.needsReview, true))
+          .where(filter === "rejection" ? eq(emails.classification, "rejection") : eq(emails.needsReview, true))
           .orderBy(desc(emails.receivedAt))
           .limit(100)
           .all();

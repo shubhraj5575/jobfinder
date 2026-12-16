@@ -43,7 +43,7 @@ function companyScore(company: string, text: string): number {
   const normalizedCompany = normalizeText(company);
   const normalizedText = normalizeText(text);
   if (!normalizedCompany || !normalizedText) return 0;
-  if (normalizedText.includes(normalizedCompany)) return 0.82;
+  if (` ${normalizedText} `.includes(` ${normalizedCompany} `)) return 0.82;
 
   const companyTokens = tokenSet(company);
   const textTokens = tokenSet(text);
@@ -79,7 +79,9 @@ export async function matchEmailToApplication(
         0.99,
         companyScore(r.jobs.company, haystack) + atsBoost + recencyBoost(r.applications.updatedAt, input.receivedAt)
       );
-      return { applicationId: r.applications.id, score, company: r.jobs.company };
+      const title = normalizeText(r.jobs.title);
+      const titleMatches = title && ` ${normalizeText(haystack)} `.includes(` ${title} `);
+      return { applicationId: r.applications.id, score, company: r.jobs.company, titleMatches };
     })
     .filter((r) => r.score >= 0.55)
     .sort((a, b) => b.score - a.score);
@@ -87,7 +89,8 @@ export async function matchEmailToApplication(
   if (!scored.length) {
     return { applicationId: null, confidence: 0, ambiguous: false, reason: "no company match" };
   }
-  const [top, second] = scored;
+  const exactRoles = scored.filter((candidate) => candidate.titleMatches);
+  const [top, second] = exactRoles.length ? exactRoles : scored;
   if (second && top.score - second.score < 0.15) {
     return {
       applicationId: null,

@@ -57,7 +57,6 @@ export function EventsPanel({
   const [history, setHistory] = useState<StatusHistory[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [draft, setDraft] = useState(emptyDraft(application.status));
-  const [notes, setNotes] = useState(application.notes ?? "");
   const [offerSalary, setOfferSalary] = useState(application.offerSalary ?? "");
   const [offerJoiningDate, setOfferJoiningDate] = useState(application.offerJoiningDate ?? "");
   const [respondBy, setRespondBy] = useState("");
@@ -74,7 +73,6 @@ export function EventsPanel({
 
   useEffect(() => {
     setDraft(emptyDraft(application.status));
-    setNotes(application.notes ?? "");
     setOfferSalary(application.offerSalary ?? "");
     setOfferJoiningDate(application.offerJoiningDate ?? "");
     setRespondBy("");
@@ -83,7 +81,6 @@ export function EventsPanel({
   }, [
     application.id,
     application.status,
-    application.notes,
     application.offerSalary,
     application.offerJoiningDate,
     load,
@@ -338,19 +335,6 @@ export function EventsPanel({
           </div>
         </div>
       )}
-
-      <div className="mt-4 border-t border-slate-200 pt-3">
-        <textarea
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          onBlur={() => {
-            if (notes !== (application.notes ?? "")) onUpdate({ notes });
-          }}
-          placeholder="Notes"
-          rows={2}
-          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-        />
-      </div>
 
       <div className="mt-4 border-t border-slate-200 pt-3">
         <h5 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Timeline</h5>

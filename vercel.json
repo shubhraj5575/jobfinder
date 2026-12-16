@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "outputDirectory": "dist-client",
+  "crons": [{ "path": "/api/cron/gmail", "schedule": "30 2 * * *" }],
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://jobfinder-6j0q.onrender.com/api/:path*" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
+}

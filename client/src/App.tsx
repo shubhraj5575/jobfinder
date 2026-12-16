@@ -23,17 +23,19 @@ import Companies from "./components/Companies";
 import ProfileEditor from "./components/ProfileEditor";
 import AnswerBank from "./components/AnswerBank";
 import Matches from "./components/Matches";
+import TrackingCalendar from "./components/TrackingCalendar";
 import Inbox from "./components/Inbox";
 
 type View =
   | "search"
   | "matches"
   | "board"
-  | "inbox"
   | "stats"
   | "companies"
   | "profile"
-  | "answers";
+  | "answers"
+  | "calendar"
+  | "settings";
 
 export default function App() {
   const [view, setView] = useState<View>("search");
@@ -157,8 +159,11 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (view === "stats") loadStats();
-    if (view === "board") {
+    if (view === "stats") {
+      loadStats();
+      loadApplications();
+    }
+    if (view === "board" || view === "calendar") {
       loadApplications();
       loadApplyReviewCount();
     }
@@ -197,11 +202,8 @@ export default function App() {
   };
 
   const handleUpdateApplication = async (appId: number, patch: ApplicationPatch) => {
-    // optimistic
-    setApplications((apps) =>
-      apps.map((a) => (a.id === appId ? { ...a, ...patch } : a))
-    );
-    await api.updateApplication(appId, patch);
+    const updated = await api.updateApplication(appId, patch);
+    setApplications((apps) => apps.map((a) => (a.id === appId ? { ...a, ...updated } : a)));
     loadApplications();
     if (view === "stats") loadStats();
   };
@@ -267,6 +269,7 @@ export default function App() {
         )}
 
         <main className="flex min-w-0 flex-1 flex-col">
+          <SubNavigation view={view} setView={setView} />
           {view === "search" && (
             <>
               <SavedSearchBar
@@ -311,8 +314,9 @@ export default function App() {
               applyReviewCount={applyReviewCount}
             />
           )}
-          {view === "stats" && <StatsPanel stats={stats} />}
-          {view === "inbox" && <Inbox showToast={showToast} />}
+          {view === "stats" && <StatsPanel stats={stats} applications={applications} onSelect={setSelected} onInbox={() => setView("settings")} />}
+          {view === "calendar" && <TrackingCalendar applications={applications} onSelect={setSelected} />}
+          {view === "settings" && <Inbox showToast={showToast} />}
           {view === "companies" && (
             <Companies onChanged={loadMeta} showToast={showToast} />
           )}
@@ -396,18 +400,15 @@ function Header({
   trackedCount: number;
 }) {
   const running = pipeline?.running ?? false;
-  const tabs: { key: View; label: string }[] = [
-    { key: "search", label: "Search" },
-    { key: "matches", label: "✨ Matches" },
-    { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}` },
-    { key: "inbox", label: "Inbox" },
-    { key: "stats", label: "Stats" },
-    { key: "companies", label: "Companies" },
-    { key: "profile", label: "Profile" },
-    { key: "answers", label: "Answers" },
+  const tabs: { key: View; label: string; views: View[] }[] = [
+    { key: "search", label: "Find Jobs", views: ["search", "companies"] },
+    { key: "matches", label: "✨ Matches", views: ["matches"] },
+    { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}`, views: ["board", "calendar", "stats"] },
+    { key: "profile", label: "Profile", views: ["profile", "answers"] },
+    { key: "settings", label: "Settings", views: ["settings"] },
   ];
   return (
-    <header className="flex items-center gap-4 border-b border-slate-200 bg-white px-5 py-3">
+    <header className="flex flex-wrap items-center gap-4 border-b border-slate-200 bg-white px-5 py-3">
       <div className="flex items-center gap-2">
         <span className="text-lg font-bold text-slate-900">Job&nbsp;Finder</span>
       </div>
@@ -418,7 +419,7 @@ function Header({
             key={t.key}
             onClick={() => setView(t.key)}
             className={`rounded-md px-3 py-1.5 text-sm font-medium ${
-              view === t.key ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
+              t.views.includes(view) ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
             }`}
           >
             {t.label}
@@ -465,6 +466,26 @@ function Header({
         </button>
       </div>
     </header>
+  );
+}
+
+function SubNavigation({ view, setView }: { view: View; setView: (view: View) => void }) {
+  const groups: { views: View[]; tabs: { key: View; label: string }[] }[] = [
+    { views: ["search", "companies"], tabs: [{ key: "search", label: "Search" }, { key: "companies", label: "Companies" }] },
+    { views: ["board", "calendar", "stats"], tabs: [{ key: "board", label: "Board" }, { key: "calendar", label: "Calendar" }, { key: "stats", label: "Dashboard" }] },
+    { views: ["profile", "answers"], tabs: [{ key: "profile", label: "Profile" }, { key: "answers", label: "Answers" }] },
+  ];
+  const group = groups.find((item) => item.views.includes(view));
+  if (!group) return null;
+  return (
+    <nav aria-label="Section navigation" className="flex gap-1 border-b border-slate-200 bg-white px-4 pt-2">
+      {group.tabs.map((tab) => (
+        <button key={tab.key} onClick={() => setView(tab.key)} aria-current={view === tab.key ? "page" : undefined}
+          className={`border-b-2 px-3 py-2 text-sm font-medium ${view === tab.key ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
+          {tab.label}
+        </button>
+      ))}
+    </nav>
   );
 }
 

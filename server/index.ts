@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { initDb } from "./db/index.ts";
@@ -18,6 +19,8 @@ import { eventsRouter } from "./routes/events.ts";
 import { emailRouter } from "./routes/email.ts";
 import { applyAttemptsRouter } from "./routes/applyAttempts.ts";
 import { ensureDefaultSavedSearches } from "./services/defaults.ts";
+import { syncGmail } from "./services/email/sync.ts";
+import { gmailConfigured } from "./services/email/transport.ts";
 import { installAuth } from "./auth.ts";
 
 const isProd = process.env.NODE_ENV === "production";
@@ -33,6 +36,17 @@ const clientDir = join(__dirname, "..", "dist-client");
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+app.get("/api/cron/gmail", async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  const provided = Buffer.from(req.get("authorization") ?? "");
+  const expected = Buffer.from(`Bearer ${secret}`);
+  res.set("Cache-Control", "no-store");
+  if (!secret || provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    return res.sendStatus(401);
+  }
+  if (!gmailConfigured()) return res.status(503).json({ error: "Gmail is not configured" });
+  return res.json(await syncGmail(bundle));
+});
 installAuth(app);
 
 // Ensure the DB + schema exist before serving (libSQL/Turso init is async).

@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS applications (
   job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
   status TEXT NOT NULL DEFAULT 'Saved',
   notes TEXT,
+  rejection_feedback TEXT,
   applied_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -248,6 +249,9 @@ export async function migrate(client: Client): Promise<void> {
   const appInfo = await client.execute("PRAGMA table_info(applications)");
   if (appInfo.rows.length) {
     const appCols = new Set(appInfo.rows.map((c) => (c as Record<string, unknown>).name));
+    if (!appCols.has("rejection_feedback")) {
+      await client.execute("ALTER TABLE applications ADD COLUMN rejection_feedback TEXT");
+    }
     if (!appCols.has("next_event_at")) {
       await client.execute("ALTER TABLE applications ADD COLUMN next_event_at TEXT");
     }

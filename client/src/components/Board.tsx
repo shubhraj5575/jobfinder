@@ -187,6 +187,12 @@ export default function Board({ applications, onMove, onSelect, onDelete, applyR
                           {app.lastActivityAt && <span>· active {timeAgo(app.lastActivityAt)}</span>}
                         </div>
 
+                        {(app.rejectionFeedback || app.notes) && (
+                          <p className="mt-2 line-clamp-2 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                            {app.rejectionFeedback || app.notes}
+                          </p>
+                        )}
+
                         {app.nextEventAt && (
                           <div
                             className={`mt-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${

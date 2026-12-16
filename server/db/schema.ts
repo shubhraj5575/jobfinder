@@ -74,6 +74,7 @@ export const applications = sqliteTable(
       .references(() => jobs.id, { onDelete: "cascade" }),
     status: text("status").$type<ApplicationStatus>().notNull().default("Saved"),
     notes: text("notes"),
+    rejectionFeedback: text("rejection_feedback"),
     appliedAt: text("applied_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),

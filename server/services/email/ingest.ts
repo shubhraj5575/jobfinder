@@ -30,6 +30,7 @@ export interface EmailIngestOpts {
   confidenceMin?: number;
   autoMove?: boolean;
   backfillDays?: number;
+  jobMailOnly?: boolean;
   now?: () => string;
 }
 
@@ -107,12 +108,14 @@ export async function ingestEmail(
     sinceUid: state?.lastUid ?? null,
     uidValidity: state?.uidValidity ?? null,
   });
-  if (
+  const backfillDays = opts.backfillDays ?? Number(process.env.EMAIL_BACKFILL_DAYS ?? 30);
+  const reset = (
     state?.uidValidity != null &&
     polled.uidValidity != null &&
     state.uidValidity !== polled.uidValidity
-  ) {
-    polled = await transport.fetchWindow(opts.backfillDays ?? 30, mailbox);
+  );
+  if (reset) {
+    polled = await transport.fetchWindow(Number.isFinite(backfillDays) ? backfillDays : 30, mailbox);
   }
 
   const result: EmailIngestResult = {
@@ -132,11 +135,16 @@ export async function ingestEmail(
       continue;
     }
 
+    if (opts.jobMailOnly && !/\b(application|applying|candidacy|interview|recruit(?:er|ing|ment)|hiring|offer letter)\b/i.test(
+      `${message.subject} ${message.bodyText}`
+    )) continue;
     const classification = await classifyEmail(message, { provider: opts.provider });
-    const match = await matchEmailToApplication(db, message);
     const target = targetStatusForEmail(classification.label);
+    if (opts.jobMailOnly && !target) continue;
+    const match = await matchEmailToApplication(db, message);
     const confident =
       classification.confidence >= (opts.confidenceMin ?? confidenceMin()) &&
+      match.confidence >= 0.8 &&
       match.applicationId != null &&
       !match.ambiguous;
     const autoMove = opts.autoMove ?? process.env.EMAIL_AUTO_MOVE === "1";
@@ -149,7 +157,8 @@ export async function ingestEmail(
         .from(applications)
         .where(eq(applications.id, match.applicationId))
         .get();
-      if (app && canMoveEmailStatus(app.status, target)) {
+      const currentApplication = app && (!app.appliedAt || app.appliedAt <= message.receivedAt);
+      if (currentApplication && canMoveEmailStatus(app.status, target)) {
         await recordStatusChange(db, app.id, target, {
           source: "email",
           note: message.subject,
@@ -158,7 +167,7 @@ export async function ingestEmail(
         moved = true;
         result.moved++;
       }
-      if (app && classification.label === "interview") {
+      if (currentApplication && classification.label === "interview") {
         const at = interviewAt(message);
         if (at) {
           await createEvent(db, {
@@ -203,7 +212,7 @@ export async function ingestEmail(
     db,
     mailbox,
     polled.uidValidity,
-    polled.lastUid ?? state?.lastUid ?? null,
+    polled.lastUid ?? (reset ? null : state?.lastUid ?? null),
     opts.now?.() ?? new Date().toISOString()
   );
   return result;

@@ -112,7 +112,7 @@ export const api = {
       eventsCreated: number;
       needsReview: number;
     }>("/api/email/poll", { method: "POST" }),
-  emails: (filter: "review" | "all" = "review") =>
+  emails: (filter: "review" | "all" | "rejection" = "review") =>
     http<EmailRow[]>(`/api/emails?filter=${filter}`),
   linkEmail: (id: number, body: { applicationId: number; move?: boolean }) =>
     http<EmailRow>(`/api/emails/${id}/link`, {

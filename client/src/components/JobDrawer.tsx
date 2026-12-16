@@ -16,6 +16,7 @@ import { MatchPanel } from "./drawer/MatchPanel";
 import { TailorPanel } from "./drawer/TailorPanel";
 import { EventsPanel } from "./drawer/EventsPanel";
 import { AnswerQuickCopy } from "./drawer/AnswerQuickCopy";
+import { NotesPanel } from "./drawer/NotesPanel";
 import { ApplyPanel } from "./drawer/ApplyPanel";
 
 interface Props {
@@ -169,6 +170,7 @@ export default function JobDrawer({
           )}
           {application && (
             <div className="mb-5 space-y-4">
+              <NotesPanel key={application.id} application={application} onSave={onUpdateApplication} />
               <EventsPanel
                 application={application}
                 job={job}

@@ -7,6 +7,7 @@ const app = {
   jobId: 20,
   status: "Applied" as const,
   notes: "Bring portfolio",
+  rejectionFeedback: null,
   appliedAt: "2026-07-01T00:00:00.000Z",
   createdAt: "2026-07-01T00:00:00.000Z",
   updatedAt: "2026-07-01T00:00:00.000Z",

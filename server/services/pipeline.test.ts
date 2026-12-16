@@ -387,9 +387,10 @@ describe("runPipeline — refresh + score", () => {
 describe("runPipeline — auto-queue + auto-tailor", () => {
   it("queues eligible high-scorers onto the board with an Apply deadline event", async () => {
     await seedProfile();
+    const deadline = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
     const hi = await seedJob({
       title: "Business Analyst",
-      deadline: "2026-07-20",
+      deadline,
       deadlineSource: "regex",
     });
     await seedJob({ title: "Data Analyst" }); // will score below threshold? no — same provider
@@ -404,7 +405,7 @@ describe("runPipeline — auto-queue + auto-tailor", () => {
     expect(app.status).toBe("Saved");
     expect(app.notes).toMatch(/auto-queued/i);
     expect(app.nextEventTitle).toBe("Apply");
-    expect(app.nextEventAt).toBe("2026-07-20");
+    expect(app.nextEventAt).toBe(deadline);
 
     const events = await bundle.db
       .select()
@@ -415,7 +416,7 @@ describe("runPipeline — auto-queue + auto-tailor", () => {
     expect(events[0]).toMatchObject({
       kind: "apply_deadline",
       source: "pipeline",
-      at: "2026-07-20",
+      at: deadline,
     });
 
     const history = await bundle.db
