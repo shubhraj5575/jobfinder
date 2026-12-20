@@ -18,6 +18,7 @@ import { exportsRouter } from "./routes/exports.ts";
 import { eventsRouter } from "./routes/events.ts";
 import { emailRouter } from "./routes/email.ts";
 import { applyAttemptsRouter } from "./routes/applyAttempts.ts";
+import { referralsRouter } from "./routes/referrals.ts";
 import { ensureDefaultSavedSearches } from "./services/defaults.ts";
 import { syncGmail } from "./services/email/sync.ts";
 import { gmailConfigured } from "./services/email/transport.ts";
@@ -69,6 +70,7 @@ app.use("/api", exportsRouter);
 app.use("/api", eventsRouter);
 app.use("/api", emailRouter);
 app.use("/api", applyAttemptsRouter);
+app.use("/api", referralsRouter);
 
 // Serve the built SPA in production. In dev, Vite serves it and proxies /api.
 if (isProd) {

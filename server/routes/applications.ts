@@ -316,8 +316,8 @@ applicationsRouter.get("/stats", async (_req, res) => {
 
   // Response rate = applications that advanced past Applied / total applied-out.
   const appliedOut =
-    byStatus.Applied + byStatus.Interviewing + byStatus.Offer + byStatus.Rejected;
-  const responses = byStatus.Interviewing + byStatus.Offer + byStatus.Rejected;
+    byStatus.Applied + byStatus["In Process"] + byStatus.Interviewing + byStatus.Offer + byStatus.Rejected;
+  const responses = byStatus["In Process"] + byStatus.Interviewing + byStatus.Offer + byStatus.Rejected;
   const responseRate = appliedOut > 0 ? responses / appliedOut : 0;
 
   res.json({ byStatus, total, overTime, appliedOut, responses, responseRate });

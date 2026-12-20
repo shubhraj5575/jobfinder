@@ -7,6 +7,7 @@ import { STATUSES } from "../types";
 const STAGE_BAR: Record<string, string> = {
   Saved: "bg-slate-400",
   Applied: "bg-blue-500",
+  "In Process": "bg-amber-500",
   Interviewing: "bg-violet-500",
   Offer: "bg-emerald-500",
   Rejected: "bg-red-500",

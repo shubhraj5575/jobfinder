@@ -4,6 +4,7 @@ import type { ApplicationStatus, ApplicationWithJob } from "../types";
 export const NEXT_STEP_PRESETS: Record<ApplicationStatus, string> = {
   Saved: "Apply deadline",
   Applied: "Follow up",
+  "In Process": "Screening",
   Interviewing: "Interview",
   Offer: "Respond to offer",
   Rejected: "Follow up",

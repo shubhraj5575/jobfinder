@@ -25,11 +25,13 @@ import AnswerBank from "./components/AnswerBank";
 import Matches from "./components/Matches";
 import TrackingCalendar from "./components/TrackingCalendar";
 import Inbox from "./components/Inbox";
+import Referrals from "./components/Referrals";
 
 type View =
   | "search"
   | "matches"
   | "board"
+  | "referrals"
   | "stats"
   | "companies"
   | "profile"
@@ -163,7 +165,7 @@ export default function App() {
       loadStats();
       loadApplications();
     }
-    if (view === "board" || view === "calendar") {
+    if (view === "board" || view === "calendar" || view === "referrals") {
       loadApplications();
       loadApplyReviewCount();
     }
@@ -314,6 +316,7 @@ export default function App() {
               applyReviewCount={applyReviewCount}
             />
           )}
+          {view === "referrals" && <Referrals applications={applications} onOpen={(app) => setSelected(app.job)} />}
           {view === "stats" && <StatsPanel stats={stats} applications={applications} onSelect={setSelected} onInbox={() => setView("settings")} />}
           {view === "calendar" && <TrackingCalendar applications={applications} onSelect={setSelected} />}
           {view === "settings" && <Inbox showToast={showToast} />}
@@ -403,7 +406,7 @@ function Header({
   const tabs: { key: View; label: string; views: View[] }[] = [
     { key: "search", label: "Find Jobs", views: ["search", "companies"] },
     { key: "matches", label: "✨ Matches", views: ["matches"] },
-    { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}`, views: ["board", "calendar", "stats"] },
+    { key: "board", label: `Tracking${trackedCount ? ` (${trackedCount})` : ""}`, views: ["board", "calendar", "stats", "referrals"] },
     { key: "profile", label: "Profile", views: ["profile", "answers"] },
     { key: "settings", label: "Settings", views: ["settings"] },
   ];
@@ -472,7 +475,7 @@ function Header({
 function SubNavigation({ view, setView }: { view: View; setView: (view: View) => void }) {
   const groups: { views: View[]; tabs: { key: View; label: string }[] }[] = [
     { views: ["search", "companies"], tabs: [{ key: "search", label: "Search" }, { key: "companies", label: "Companies" }] },
-    { views: ["board", "calendar", "stats"], tabs: [{ key: "board", label: "Board" }, { key: "calendar", label: "Calendar" }, { key: "stats", label: "Dashboard" }] },
+    { views: ["board", "calendar", "stats", "referrals"], tabs: [{ key: "board", label: "Board" }, { key: "referrals", label: "Referrals" }, { key: "calendar", label: "Calendar" }, { key: "stats", label: "Dashboard" }] },
     { views: ["profile", "answers"], tabs: [{ key: "profile", label: "Profile" }, { key: "answers", label: "Answers" }] },
   ];
   const group = groups.find((item) => item.views.includes(view));

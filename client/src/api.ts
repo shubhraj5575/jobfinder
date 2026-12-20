@@ -62,6 +62,8 @@ export const api = {
     http<{ job: Job; application: Application | null; match: JobMatch | null }>(`/api/jobs/${id}`),
   refresh: () => http<RefreshResult>("/api/refresh", { method: "POST" }),
 
+  referrals: <T,>() => http<T>("/api/referrals"),
+  saveReferral: (id: number | null, data: unknown) => http(`/api/referrals${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", body: JSON.stringify(data) }),
   applications: () => http<ApplicationWithJob[]>("/api/applications"),
   track: (jobId: number, status: ApplicationStatus = "Saved") =>
     http<Application>("/api/applications", {

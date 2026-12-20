@@ -61,6 +61,20 @@ CREATE TABLE IF NOT EXISTS applications (
 CREATE UNIQUE INDEX IF NOT EXISTS applications_job_id_idx ON applications (job_id);
 CREATE INDEX IF NOT EXISTS applications_status_idx ON applications (status);
 
+CREATE TABLE IF NOT EXISTS referrals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+  contact_name TEXT NOT NULL,
+  profile_url TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'To contact',
+  requested_at TEXT,
+  follow_up_at TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS referrals_application_idx ON referrals (application_id);
+
 CREATE TABLE IF NOT EXISTS application_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,

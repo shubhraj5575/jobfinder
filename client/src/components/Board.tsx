@@ -39,6 +39,7 @@ interface Props {
 const COLUMN_ACCENT: Record<ApplicationStatus, string> = {
   Saved: "border-t-slate-400",
   Applied: "border-t-blue-500",
+  "In Process": "border-t-amber-500",
   Interviewing: "border-t-violet-500",
   Offer: "border-t-emerald-500",
   Rejected: "border-t-red-500",

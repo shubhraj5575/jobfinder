@@ -63,6 +63,7 @@ export interface Job {
 export type ApplicationStatus =
   | "Saved"
   | "Applied"
+  | "In Process"
   | "Interviewing"
   | "Offer"
   | "Rejected";
@@ -70,6 +71,7 @@ export type ApplicationStatus =
 export const STATUSES: ApplicationStatus[] = [
   "Saved",
   "Applied",
+  "In Process",
   "Interviewing",
   "Offer",
   "Rejected",

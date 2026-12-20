@@ -37,8 +37,9 @@ export interface EmailIngestOpts {
 const STATUS_ORDER: Record<Exclude<ApplicationStatus, "Rejected">, number> = {
   Saved: 0,
   Applied: 1,
-  Interviewing: 2,
-  Offer: 3,
+  "In Process": 2,
+  Interviewing: 3,
+  Offer: 4,
 };
 
 function confidenceMin(): number {

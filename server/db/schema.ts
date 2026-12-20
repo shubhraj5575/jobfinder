@@ -58,6 +58,7 @@ export const jobs = sqliteTable(
 export const APPLICATION_STATUSES = [
   "Saved",
   "Applied",
+  "In Process",
   "Interviewing",
   "Offer",
   "Rejected",
