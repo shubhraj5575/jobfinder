@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS referrals (
   application_id INTEGER NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
   contact_name TEXT NOT NULL,
   profile_url TEXT NOT NULL DEFAULT '',
+  channel TEXT NOT NULL DEFAULT 'LinkedIn',
+  contact_email TEXT NOT NULL DEFAULT '',
+  sent_message TEXT NOT NULL DEFAULT '',
+  cv_name TEXT NOT NULL DEFAULT '',
+  cv_url TEXT NOT NULL DEFAULT '',
+  referral_asked INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'To contact',
   requested_at TEXT,
   follow_up_at TEXT,
@@ -278,6 +284,22 @@ export async function migrate(client: Client): Promise<void> {
     }
     if (!appCols.has("offer_joining_date")) {
       await client.execute("ALTER TABLE applications ADD COLUMN offer_joining_date TEXT");
+    }
+  }
+
+  // Add referral detail fields without altering existing records.
+  const referralInfo = await client.execute("PRAGMA table_info(referrals)");
+  if (referralInfo.rows.length) {
+    const columns = new Set(referralInfo.rows.map((c) => (c as Record<string, unknown>).name));
+    for (const [name, definition] of [
+      ["channel", "TEXT NOT NULL DEFAULT 'LinkedIn'"],
+      ["contact_email", "TEXT NOT NULL DEFAULT ''"],
+      ["sent_message", "TEXT NOT NULL DEFAULT ''"],
+      ["cv_name", "TEXT NOT NULL DEFAULT ''"],
+      ["cv_url", "TEXT NOT NULL DEFAULT ''"],
+      ["referral_asked", "INTEGER NOT NULL DEFAULT 0"],
+    ]) {
+      if (!columns.has(name)) await client.execute(`ALTER TABLE referrals ADD COLUMN ${name} ${definition}`);
     }
   }
 

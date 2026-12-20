@@ -511,3 +511,18 @@ describe("migrate: P4 apply_attempts", () => {
     expect(await tableExists(bare, "apply_attempts")).toBe(true);
   });
 });
+
+
+describe("referral detail migration", () => {
+  it("adds detail fields while preserving existing referral records", async () => {
+    const { createDb } = await import("./index.ts");
+    const bundle = await createDb(":memory:");
+    await bundle.client.execute("DROP TABLE referrals");
+    await bundle.client.execute(`CREATE TABLE referrals (id INTEGER PRIMARY KEY, application_id INTEGER NOT NULL, contact_name TEXT NOT NULL, profile_url TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'To contact', requested_at TEXT, follow_up_at TEXT, notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+    await bundle.client.execute("INSERT INTO referrals (id,application_id,contact_name,status,created_at,updated_at) VALUES (1,1,'Existing','Invitation sent','t','t')");
+    await migrate(bundle.client);
+    const rows = await bundle.client.execute("SELECT contact_name, channel, sent_message, referral_asked FROM referrals");
+    expect(rows.rows[0]).toMatchObject({ contact_name: "Existing", channel: "LinkedIn", sent_message: "", referral_asked: 0 });
+    bundle.client.close();
+  });
+});

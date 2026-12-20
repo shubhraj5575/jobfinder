@@ -12,7 +12,7 @@ vi.mock("../db/index.ts", async (load) => {
 
 let server: Server;
 let base: string;
-const record = { applicationId: 1, contactName: "A Contact", profileUrl: "https://linkedin.com/in/contact", status: "Invitation sent", requestedAt: "2026-12-20", followUpAt: null, notes: "Invitation pending" };
+const record = { applicationId: 1, contactName: "A Contact", profileUrl: "https://example.com/contact", channel: "Email", contactEmail: "contact@example.com", sentMessage: "A message actually sent", cvName: "resume.pdf", cvUrl: "https://example.com/resume.pdf", referralAsked: true, status: "Invitation sent", requestedAt: "2026-12-20", followUpAt: null, notes: "Invitation pending" };
 const request = (path: string, method = "GET", body?: unknown) => fetch(base + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 
 beforeAll(async () => {
@@ -34,11 +34,13 @@ describe("referral tracker", () => {
     expect(row.contactName).toBe("A Contact");
     expect((await request("/referrals", "POST", { ...record, contactName: "a contact" })).status).toBe(409);
     expect((await request(`/referrals/${row.id}`, "PUT", { ...record, status: "Connected" })).status).toBe(200);
-    const listed = await (await request("/referrals")).json() as Array<{ status: string }>;
+    const listed = await (await request("/referrals")).json() as Array<{ status: string; channel: string; sentMessage: string; cvName: string; referralAsked: number }>;
     expect(listed).toHaveLength(1); expect(listed[0].status).toBe("Connected");
+    expect(listed[0]).toMatchObject({ channel: "Email", sentMessage: "A message actually sent", cvName: "resume.pdf", referralAsked: 1 });
   });
   it("rejects invalid links and missing applications", async () => {
     expect((await request("/referrals", "POST", { ...record, profileUrl: "javascript:alert(1)" })).status).toBe(400);
+    expect((await request("/referrals", "POST", { ...record, cvUrl: "javascript:alert(1)" })).status).toBe(400);
     expect((await request("/referrals", "POST", { ...record, applicationId: 999 })).status).toBe(404);
   });
 });

@@ -7,6 +7,12 @@ const payload = z.object({
   applicationId: z.number().int().positive(),
   contactName: z.string().trim().min(1).max(200),
   profileUrl: z.union([z.literal(""), z.url().refine((url) => /^https?:\/\//i.test(url))]),
+  channel: z.enum(["LinkedIn", "Email", "Other"]).default("LinkedIn"),
+  contactEmail: z.union([z.literal(""), z.email()]).default(""),
+  sentMessage: z.string().max(10000).default(""),
+  cvName: z.string().max(500).default(""),
+  cvUrl: z.union([z.literal(""), z.url().refine((url) => /^https?:\/\//i.test(url))]).default(""),
+  referralAsked: z.boolean().default(false),
   status: z.enum(["To contact", "Invitation sent", "Connected", "Referral requested", "Referred", "Declined"]),
   requestedAt: z.string().max(30).nullable(),
   followUpAt: z.string().max(30).nullable(),
@@ -14,7 +20,8 @@ const payload = z.object({
 });
 
 const query = `SELECT id, application_id AS applicationId, contact_name AS contactName,
- profile_url AS profileUrl, status, requested_at AS requestedAt, follow_up_at AS followUpAt,
+ profile_url AS profileUrl, channel, contact_email AS contactEmail, sent_message AS sentMessage,
+ cv_name AS cvName, cv_url AS cvUrl, referral_asked AS referralAsked, status, requested_at AS requestedAt, follow_up_at AS followUpAt,
  notes, created_at AS createdAt, updated_at AS updatedAt FROM referrals`;
 
 referralsRouter.get("/referrals", async (_req, res) => {
@@ -35,12 +42,12 @@ async function save(req: import("express").Request, res: import("express").Respo
   });
   if (duplicate.rows.length) return res.status(409).json({ error: "This contact is already tracked for this application." });
   const now = new Date().toISOString();
-  const args = [v.applicationId, v.contactName, v.profileUrl, v.status, v.requestedAt, v.followUpAt, v.notes];
+  const args = [v.applicationId, v.contactName, v.profileUrl, v.channel, v.contactEmail, v.sentMessage, v.cvName, v.cvUrl, v.referralAsked ? 1 : 0, v.status, v.requestedAt, v.followUpAt, v.notes];
   if (id) {
-    const result = await client.execute({ sql: "UPDATE referrals SET application_id=?, contact_name=?, profile_url=?, status=?, requested_at=?, follow_up_at=?, notes=?, updated_at=? WHERE id=?", args: [...args, now, id] });
+    const result = await client.execute({ sql: "UPDATE referrals SET application_id=?, contact_name=?, profile_url=?, channel=?, contact_email=?, sent_message=?, cv_name=?, cv_url=?, referral_asked=?, status=?, requested_at=?, follow_up_at=?, notes=?, updated_at=? WHERE id=?", args: [...args, now, id] });
     if (!result.rowsAffected) return res.status(404).json({ error: "Referral not found." });
   } else {
-    const result = await client.execute({ sql: "INSERT INTO referrals (application_id,contact_name,profile_url,status,requested_at,follow_up_at,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)", args: [...args, now, now] });
+    const result = await client.execute({ sql: "INSERT INTO referrals (application_id,contact_name,profile_url,channel,contact_email,sent_message,cv_name,cv_url,referral_asked,status,requested_at,follow_up_at,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", args: [...args, now, now] });
     id = Number(result.lastInsertRowid);
   }
   const row = await client.execute({ sql: `${query} WHERE id = ?`, args: [id] });
